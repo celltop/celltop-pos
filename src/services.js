@@ -251,7 +251,7 @@ function getItem(id) {
   return i;
 }
 function saveItem(data, id = null, actor) {
-  const f = ['sku', 'name', 'category', 'kind', 'cost', 'price', 'min_stock', 'supplier', 'supplier_sku', 'barcode', 'taxable'];
+  const f = ['sku', 'name', 'category', 'subcategory', 'model', 'kind', 'cost', 'price', 'min_stock', 'supplier', 'supplier_sku', 'barcode', 'taxable'];
   const val = (k) => (['cost', 'price', 'min_stock'].includes(k) ? Number(data[k]) || 0 : k === 'taxable' ? (data[k] === false || data[k] === 0 ? 0 : 1) : k === 'sku' ? (data[k] ? String(data[k]) : null) : String(data[k] ?? ''));
   return tx(() => {
     if (id) {
@@ -491,7 +491,7 @@ function addNote({ ticket_id, type = 'internal', body }, actor) {
   run('UPDATE tickets SET updated_at = ? WHERE id = ?', now(), ticket_id);
   return { ok: true };
 }
-function addTicketItem({ ticket_id, item_id = null, description, qty = 1, unit_price, kind }, actor) {
+function addTicketItem({ ticket_id, item_id = null, description, qty = 1, unit_price, kind, tax_inclusive }, actor) {
   return tx(() => {
     const t = get('SELECT id, number, invoice_id FROM tickets WHERE id = ?', ticket_id);
     if (!t) throw notFound('Ticket');
@@ -499,11 +499,25 @@ function addTicketItem({ ticket_id, item_id = null, description, qty = 1, unit_p
     qty = posQty(qty);
     let item = null;
     if (item_id) { item = get('SELECT * FROM items WHERE id = ?', item_id); if (!item) throw notFound('Item'); }
-    run('INSERT INTO ticket_items (ticket_id, item_id, description, qty, unit_price, unit_cost, kind, taxable) VALUES (?,?,?,?,?,?,?,?)',
+    run('INSERT INTO ticket_items (ticket_id, item_id, description, qty, unit_price, unit_cost, kind, taxable, tax_inclusive) VALUES (?,?,?,?,?,?,?,?,?)',
       ticket_id, item_id, String(description || item?.name || 'Labor'), qty,
-      Math.max(0, money(unit_price ?? item?.price ?? 0)), item?.cost ?? 0, kind || (item ? (item.kind === 'service' ? 'labor' : 'part') : 'labor'), item ? item.taxable : 1);
+      Math.max(0, money(unit_price ?? item?.price ?? 0)), item?.cost ?? 0, kind || (item ? (item.kind === 'service' ? 'labor' : 'part') : 'labor'), item ? item.taxable : 1, tax_inclusive ? 1 : 0);
     // Parts are reserved from stock the moment they are attached to a repair.
     if (item && item.kind !== 'service') adjustStock({ item_id, qty: -qty, reason: 'Used in repair', ref: t.number }, actor);
+    return getTicket(ticket_id);
+  });
+}
+// Flip the per-line "taxes incluses" flag on a repair line, before the
+// ticket is invoiced. The price itself never changes here — only whether
+// it already includes the taxes when the repair is invoiced.
+function updateTicketItem({ ticket_id, line_id, tax_inclusive }, actor) {
+  return tx(() => {
+    const line = get('SELECT * FROM ticket_items WHERE id = ? AND ticket_id = ?', line_id, ticket_id);
+    if (!line) throw notFound('Line');
+    const t = get('SELECT id, invoice_id FROM tickets WHERE id = ?', ticket_id);
+    if (!t) throw notFound('Ticket');
+    if (t.invoice_id) throw new AppError('Ticket is already invoiced — void the invoice first to change parts or labor');
+    run('UPDATE ticket_items SET tax_inclusive = ? WHERE id = ?', tax_inclusive ? 1 : 0, line_id);
     return getTicket(ticket_id);
   });
 }
@@ -595,38 +609,58 @@ function publicTicket(code) {
 
 // ---------------------------------------------------------------- invoices / POS
 // Each tax applies to the same taxable base, rounded to the cent separately.
-// With opts.tax_inclusive the line prices already include the taxes: the base
-// is extracted (price ÷ (1 + sum of active rates)) and the discount applies
-// to the tax-inclusive amount before extraction. Non-taxable lines keep their
-// price as-is; the total stays the tax-inclusive amount the customer pays.
+// A line is tax-inclusive when its own tax_inclusive flag is set (or when
+// opts.tax_inclusive is set, the legacy whole-invoice flag: every line is
+// then inclusive). An inclusive line's price already includes the taxes:
+// its base is extracted per line (price ÷ (1 + sum of active rates)).
+// The discount is shared pro-rata between lines by gross amount and
+// applies before extraction on inclusive lines, exactly like the old
+// whole-invoice logic but per line. Non-taxable lines keep their price
+// as-is. The total stays the price the customer pays: inclusive lines
+// pay their net amount, exclusive lines pay net + tax on their base.
 function calcTotals(lines, discount, taxes, opts = {}) {
   const list = Array.isArray(taxes) ? taxes : [];
+  const rateSum = list.reduce((a, t) => a + (Number(t.rate) || 0) / 100, 0);
   const gross = money(lines.reduce((a, l) => a + l.qty * l.unit_price, 0));
-  const grossTaxable = lines.reduce((a, l) => a + (l.taxable ? l.qty * l.unit_price : 0), 0);
   const d = Math.min(Math.max(0, money(discount)), gross);
   const breakdownFor = (taxable) => list.map((t) => ({ name: t.name, rate: t.rate, amount: money(taxable * (t.rate / 100)) })).filter((t) => t.amount > 0);
-  if (opts.tax_inclusive) {
-    const rateSum = list.reduce((a, t) => a + (Number(t.rate) || 0) / 100, 0);
-    const afterDisc = money(gross - d);
-    // The discount is shared pro-rata between taxable and non-taxable lines,
-    // like the tax-exclusive path below.
-    const nonTaxable = gross - grossTaxable;
-    const nonTaxableAfter = nonTaxable - (gross ? d * (nonTaxable / gross) : 0);
-    const taxable = money((afterDisc - nonTaxableAfter) / (1 + rateSum));
+  const isInclusive = (l) => (opts.tax_inclusive || l.tax_inclusive) ? 1 : 0;
+  if (!lines.some(isInclusive)) {
+    // No inclusive line: the original tax-exclusive path, unchanged.
+    const grossTaxable = lines.reduce((a, l) => a + (l.taxable ? l.qty * l.unit_price : 0), 0);
+    const subtotal = gross;
+    const taxable = Math.max(0, grossTaxable - (subtotal ? d * (grossTaxable / subtotal) : 0));
     const breakdown = breakdownFor(taxable);
     const tax = money(breakdown.reduce((a, t) => a + t.amount, 0));
-    const subtotal = money(nonTaxableAfter + taxable);
-    return { subtotal, discount: d, taxes: breakdown, tax, total: afterDisc };
+    return { subtotal, discount: d, taxes: breakdown, tax, total: money(subtotal - d + tax) };
   }
-  const subtotal = gross;
-  const taxableBase = grossTaxable;
-  const taxable = Math.max(0, taxableBase - (subtotal ? d * (taxableBase / subtotal) : 0));
-  const breakdown = breakdownFor(taxable);
+  let subtotal = 0; let taxableBase = 0; let exclusiveBase = 0; let netSum = 0;
+  for (const l of lines) {
+    const g = l.qty * l.unit_price;
+    const net = g - (gross ? d * (g / gross) : 0);
+    netSum += net;
+    if (l.taxable && isInclusive(l)) {
+      const base = money(net / (1 + rateSum));
+      subtotal += base; taxableBase += base;
+    } else {
+      subtotal += net;
+      if (l.taxable) { taxableBase += net; exclusiveBase += net; }
+    }
+  }
+  subtotal = money(subtotal);
+  const breakdown = breakdownFor(money(taxableBase));
   const tax = money(breakdown.reduce((a, t) => a + t.amount, 0));
-  return { subtotal, discount: d, taxes: breakdown, tax, total: money(subtotal - d + tax) };
+  // Tax on the exclusive lines only: inclusive lines already carry theirs.
+  const exclTax = money(list.reduce((a, t) => a + money(exclusiveBase * (t.rate / 100)), 0));
+  return { subtotal, discount: d, taxes: breakdown, tax, total: money(netSum + exclTax) };
 }
-function createInvoice({ customer_id = null, ticket_id = null, lines = [], discount = 0, notes = '', payments = [], tax_inclusive = false }, actor) {
+function createInvoice({ customer_id = null, ticket_id = null, lines = [], discount = 0, notes = '', payments = [], tax_inclusive = false, ticket_tax_inclusive }, actor) {
   const s = getSettings();
+  // The POS sells a ticket as one cart line: its TTC box overrides the
+  // ticket lines' own flags for this invoice, so the till total and the
+  // invoice total agree. Undefined keeps the ticket lines' own flags
+  // (ticket-page invoices and MCP).
+  const ticketTaxIncl = ticket_tax_inclusive === undefined || ticket_tax_inclusive === null ? undefined : !!ticket_tax_inclusive;
   return tx(() => {
     if (!Array.isArray(lines)) throw new AppError('lines must be a list');
     if (!Array.isArray(payments)) throw new AppError('payments must be a list');
@@ -638,8 +672,12 @@ function createInvoice({ customer_id = null, ticket_id = null, lines = [], disco
       if (t.invoice_id) throw new AppError(`Ticket already invoiced (${get('SELECT number FROM invoices WHERE id = ?', t.invoice_id)?.number})`);
       ticket_id = t.id;
       customer_id = t.customer_id; // a ticket is always invoiced to its own customer (deposits and credit follow it)
-      finalLines = [...t.items.map((i) => ({ item_id: i.item_id, description: i.description, qty: i.qty, unit_price: i.unit_price, unit_cost: i.unit_cost, taxable: i.taxable, from_ticket: true })), ...clientLines];
-      if (!finalLines.length && t.estimate) finalLines = [{ description: `Repair ${t.number}: ${t.brand} ${t.model} – ${t.issue}`, qty: 1, unit_price: t.estimate, taxable: 1, from_ticket: true }];
+      finalLines = [...t.items.map((i) => ({ item_id: i.item_id, description: i.description, qty: i.qty, unit_price: i.unit_price, unit_cost: i.unit_cost, taxable: i.taxable, tax_inclusive: i.tax_inclusive, from_ticket: true })), ...clientLines];
+      // A ticket with no parts or labor bills its estimate — even when
+      // retail lines are added. The old "only when nothing else" rule
+      // silently dropped the repair (estimate 149,99 $ + a 20 $ screen
+      // protector invoiced 20 $).
+      if (!t.items.length && t.estimate) finalLines = [{ description: `Repair ${t.number}: ${t.brand} ${t.model} – ${t.issue}`, qty: 1, unit_price: t.estimate, taxable: 1, from_ticket: true }, ...finalLines];
     } else if (customer_id != null && customer_id !== '') {
       if (!get('SELECT 1 FROM customers WHERE id = ?', int(customer_id, -1))) throw notFound('Customer');
       customer_id = int(customer_id);
@@ -652,16 +690,23 @@ function createInvoice({ customer_id = null, ticket_id = null, lines = [], disco
         item_id: item?.id || null, description: String(l.description || item?.name || 'Item'), qty: l.from_ticket ? num(l.qty, 1) : posQty(l.qty ?? 1),
         unit_price: Math.max(0, money(l.unit_price ?? item?.price ?? 0)), unit_cost: Math.max(0, num(l.unit_cost ?? item?.cost ?? 0)),
         taxable: l.taxable ?? item?.taxable ?? 1 ? 1 : 0, from_ticket: !!l.from_ticket,
+        // Per line (the whole-invoice flag marks every line). A POS ticket
+        // sale overrides the ticket lines' own flags with the cart line's
+        // TTC box, so the till total and the invoice total agree.
+        tax_inclusive: (l.from_ticket && ticketTaxIncl !== undefined ? ticketTaxIncl : (tax_inclusive || l.tax_inclusive)) ? 1 : 0,
       };
     });
     const totals = calcTotals(norm, discount, getTaxes(s), { tax_inclusive });
     const number = nextNumber('invoices', s.invoice_prefix);
+    // The invoice flag records that at least one line is tax-inclusive,
+    // so the note reprints; old invoices keep the flag they were saved with.
+    const anyInclusive = norm.some((l) => l.tax_inclusive) ? 1 : 0;
     const r = run('INSERT INTO invoices (number, customer_id, ticket_id, subtotal, discount, tax, taxes, total, notes, created_by, tax_inclusive) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
-      number, customer_id, ticket_id, totals.subtotal, totals.discount, totals.tax, JSON.stringify(totals.taxes), totals.total, notes, actor?.id || null, tax_inclusive ? 1 : 0);
+      number, customer_id, ticket_id, totals.subtotal, totals.discount, totals.tax, JSON.stringify(totals.taxes), totals.total, notes, actor?.id || null, anyInclusive);
     const id = Number(r.lastInsertRowid);
     for (const l of norm) {
-      run('INSERT INTO invoice_lines (invoice_id, item_id, description, qty, unit_price, unit_cost, taxable, from_ticket) VALUES (?,?,?,?,?,?,?,?)',
-        id, l.item_id, l.description, l.qty, l.unit_price, l.unit_cost, l.taxable, l.from_ticket ? 1 : 0);
+      run('INSERT INTO invoice_lines (invoice_id, item_id, description, qty, unit_price, unit_cost, taxable, from_ticket, tax_inclusive) VALUES (?,?,?,?,?,?,?,?,?)',
+        id, l.item_id, l.description, l.qty, l.unit_price, l.unit_cost, l.taxable, l.from_ticket ? 1 : 0, l.tax_inclusive);
       // Retail sales take stock now; ticket parts were already taken when attached to the repair.
       if (l.item_id && !l.from_ticket && get("SELECT 1 FROM items WHERE id = ? AND kind <> 'service'", l.item_id)) adjustStock({ item_id: l.item_id, qty: -l.qty, reason: 'Sale', ref: number }, actor);
     }
@@ -724,7 +769,20 @@ function syncPaid(invoiceId) {
   const inv = get('SELECT total FROM invoices WHERE id = ?', invoiceId);
   const paid = money(get('SELECT COALESCE(SUM(amount),0) AS p FROM payments WHERE invoice_id = ?', invoiceId).p);
   run("UPDATE invoices SET paid = ?, status = CASE WHEN status = 'void' THEN 'void' WHEN ? >= total THEN 'paid' WHEN ? > 0 THEN 'partial' ELSE 'unpaid' END WHERE id = ?", paid, paid, paid, invoiceId);
+  const after = get('SELECT status, ticket_id FROM invoices WHERE id = ?', invoiceId);
+  if (after.status === 'paid' && after.ticket_id) maybeCompleteTicket(after.ticket_id);
   return inv;
+}
+// A repair is closed the moment its invoice is paid in full — whether the
+// payment lands at invoicing (till, or a deposit that covers the bill) or
+// later, on the invoice. Every path that pays an invoice goes through
+// syncPaid, so this is the one place that closes tickets. Voiding never
+// completes: syncPaid keeps a void invoice void.
+function maybeCompleteTicket(ticketId) {
+  const t = get('SELECT id, status FROM tickets WHERE id = ?', ticketId);
+  if (!t) return;
+  if (getSettings().closed_statuses.includes(t.status)) return; // already Completed/Cancelled
+  setTicketStatus({ ticket_id: t.id, status: 'Completed', notify_customer: false }, null);
 }
 function recordPayment({ invoice_id, method = 'cash', amount, reference = '' }, actor) {
   return tx(() => {
@@ -1004,7 +1062,7 @@ module.exports = {
   searchCustomers, getCustomer, saveCustomer, addStoreCredit,
   searchItems, getItem, saveItem, deleteItem, adjustStock, stockCount, addSerials,
   listPrices, savePrice, deletePrice, quoteRepair,
-  listTickets, getTicket, createTicket, updateTicket, setTicketStatus, addNote, addTicketItem, removeTicketItem, publicTicket,
+  listTickets, getTicket, createTicket, updateTicket, setTicketStatus, addNote, addTicketItem, updateTicketItem, removeTicketItem, publicTicket,
   addDeposit, removeDeposit, ticketTimer, addManualTime, runningTimer, emit, WEBHOOK_EVENTS,
   createInvoice, getInvoice, listInvoices, recordPayment, voidInvoice, calcTotals,
   listPOs, getPO, createPO, setPOStatus, receivePO, partsOrderList,

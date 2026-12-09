@@ -1,0 +1,281 @@
+'use strict';
+// Third level on items (BATCH-LIST §16): category → subcategory (brand)
+// → model. Cases → Apple → iPhone 12, iPhone 15, and the same for any
+// other category (Tempered Glass → Apple → iPhone 15). An item has one
+// category, one brand and one model, all free text like the two levels
+// before — no category table. The POS gains a third row of model buttons
+// under the subcategory row, and the item form gains a Model datalist
+// filtered by the category and subcategory chosen. These tests pull the
+// pure helpers out of pagePOS and editItem in public/app.js and run them
+// directly (same approach as the POS subcategory tests), plus static
+// checks that the rows and fields are wired up, plus an HTTP check that
+// the field survives a round trip. They fail if the helpers, the buttons
+// or the field are missing.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const js = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
+
+// Extract a top-level `function name(...) { ... }` by brace counting.
+function extractFunction(src, name) {
+  const start = src.indexOf('function ' + name + '(');
+  assert.notEqual(start, -1, name + ' missing from public/app.js');
+  let depth = 0; let end = -1;
+  for (let k = start; k < src.length; k++) {
+    if (src[k] === '{') depth++;
+    if (src[k] === '}') { depth--; if (depth === 0) { end = k + 1; break; } }
+  }
+  assert.notEqual(end, -1, 'could not find the end of ' + name);
+  return src.slice(start, end);
+}
+
+// Extract `const name = ...;` — a single statement ending at its semicolon.
+function extractStatement(src, name, from = js) {
+  const marker = 'const ' + name + ' = ';
+  const start = from.indexOf(marker);
+  assert.notEqual(start, -1, name + ' missing from public/app.js');
+  const end = from.indexOf(';', start);
+  assert.notEqual(end, -1, 'could not find the end of ' + name);
+  return from.slice(start, end + 1);
+}
+
+// Extract `const name = (...) => { ... };` — a block-bodied arrow function.
+function extractBlockArrow(src, name) {
+  const marker = 'const ' + name + ' = ';
+  const start = src.indexOf(marker);
+  assert.notEqual(start, -1, name + ' missing from pagePOS in public/app.js');
+  const open = src.indexOf('{', start);
+  assert.notEqual(open, -1, 'could not find the body of ' + name);
+  let depth = 0; let end = -1;
+  for (let k = open; k < src.length; k++) {
+    if (src[k] === '{') depth++;
+    if (src[k] === '}') { depth--; if (depth === 0) { end = k + 1; break; } }
+  }
+  assert.notEqual(end, -1, 'could not find the end of ' + name);
+  return src.slice(start, end + 1); // trailing ';'
+}
+
+const posJs = extractFunction(js, 'pagePOS');
+const { posModels, filterPosItems } = new Function(
+  extractStatement(posJs, 'posModels') + '\n' + extractBlockArrow(posJs, 'filterPosItems') + '\nreturn { posModels, filterPosItems };',
+)();
+const formJs = extractFunction(js, 'editItem');
+const { itemModels } = new Function(
+  extractStatement(formJs, 'itemModels') + '\nreturn { itemModels };',
+)();
+
+const items = [
+  { name: 'Case iPhone 12', category: 'Cases', subcategory: 'Apple', model: 'iPhone 12', price: 20 },
+  { name: 'Case iPhone 15', category: 'Cases', subcategory: 'Apple', model: 'iPhone 15', price: 20 },
+  { name: 'Case iPhone 15 Pro', category: 'Cases', subcategory: 'Apple', model: 'iPhone 15', price: 25 },
+  { name: 'Case Galaxy S24', category: 'Cases', subcategory: 'Samsung', model: 'Galaxy S24', price: 20 },
+  { name: 'Case Pixel 8', category: 'Cases', subcategory: '  Google  ', model: 'Pixel 8', price: 20 },
+  { name: 'Case generic', category: 'Cases', subcategory: 'Apple', model: '', price: 10 },
+  { name: 'Case mystery', category: 'Cases', subcategory: 'Apple', model: '   ', price: 10 },
+  { name: 'TG iPhone 15', category: 'Tempered Glass', subcategory: 'Apple', model: 'iPhone 15', price: 15 },
+  { name: 'TG Galaxy S24', category: 'Tempered Glass', subcategory: 'Samsung', model: 'Galaxy S24', price: 15 },
+  { name: 'Cable USB-C', category: 'Cables', subcategory: '', model: '', price: 10 },
+  { name: 'Loose screw', category: '', subcategory: '', model: '', price: 1 },
+];
+
+test('posModels: scoped to the category and subcategory, unique, sorted, no empty', () => {
+  assert.deepEqual(posModels(items, 'Cases', 'Apple'), ['iPhone 12', 'iPhone 15']);
+  assert.deepEqual(posModels(items, 'Cases', 'Samsung'), ['Galaxy S24']);
+  assert.deepEqual(posModels(items, 'Tempered Glass', 'Apple'), ['iPhone 15']);
+  assert.deepEqual(posModels(items, 'Cases', 'Google'), ['Pixel 8']);
+  // No subcategory selected yet: no model row, like the subcategory row
+  // stays hidden until a category is selected.
+  assert.deepEqual(posModels(items, 'Cases', ''), []);
+  assert.deepEqual(posModels(items, '', 'Apple'), []);
+  assert.deepEqual(posModels(items, 'Nope', 'Apple'), []);
+  assert.deepEqual(posModels([], 'Cases', 'Apple'), []);
+  // Missing model field behaves like an empty one.
+  assert.deepEqual(posModels([{ category: 'Cases', subcategory: 'Apple' }], 'Cases', 'Apple'), []);
+  assert.deepEqual(posModels([{ category: 'Cases', subcategory: 'Apple', model: 'iPhone 12' }], 'Cases', 'Apple'), ['iPhone 12']);
+});
+
+test('itemModels: scoped to the chosen category and subcategory', () => {
+  assert.deepEqual(itemModels(items, 'Cases', 'Apple'), ['iPhone 12', 'iPhone 15']);
+  assert.deepEqual(itemModels(items, 'Cases', 'Samsung'), ['Galaxy S24']);
+  assert.deepEqual(itemModels(items, 'Tempered Glass', 'Apple'), ['iPhone 15']);
+  assert.deepEqual(itemModels(items, 'Nope', ''), []);
+  assert.deepEqual(itemModels([], 'Cases', 'Apple'), []);
+  // Missing model field behaves like an empty one.
+  assert.deepEqual(itemModels([{ category: 'Cases', subcategory: 'Apple' }], 'Cases', 'Apple'), []);
+  assert.deepEqual(itemModels([{ category: 'Cases', subcategory: 'Apple', model: 'iPhone 12' }], 'Cases', 'Apple'), ['iPhone 12']);
+});
+
+test('itemModels: an empty level above means all models below it', () => {
+  // Unlike the POS (where an empty subcategory shows no model row), the
+  // form suggests every existing model until a category and subcategory
+  // are picked, so the owner can reuse a model across brands.
+  assert.deepEqual(itemModels(items, 'Cases', ''), ['Galaxy S24', 'iPhone 12', 'iPhone 15', 'Pixel 8']);
+  assert.deepEqual(itemModels(items, '', 'Apple'), ['iPhone 12', 'iPhone 15']);
+  assert.deepEqual(itemModels(items, '', ''), ['Galaxy S24', 'iPhone 12', 'iPhone 15', 'Pixel 8']);
+});
+
+test('filterPosItems: model narrows within its subcategory', () => {
+  assert.deepEqual(filterPosItems(items, '', 'Cases', 'Apple', 'iPhone 15').map((i) => i.name), ['Case iPhone 15', 'Case iPhone 15 Pro']);
+  assert.deepEqual(filterPosItems(items, '', 'Cases', 'Apple', 'iPhone 12').map((i) => i.name), ['Case iPhone 12']);
+  // The same model name under another brand or category matches only there.
+  assert.deepEqual(filterPosItems(items, '', 'Tempered Glass', 'Apple', 'iPhone 15').map((i) => i.name), ['TG iPhone 15']);
+  assert.deepEqual(filterPosItems(items, '', 'Cases', 'Samsung', 'iPhone 15').map((i) => i.name), []);
+  // "All" at the model level shows the whole subcategory.
+  assert.deepEqual(filterPosItems(items, '', 'Cases', 'Apple', '').map((i) => i.name),
+    ['Case iPhone 12', 'Case iPhone 15', 'Case iPhone 15 Pro', 'Case generic', 'Case mystery']);
+  // "All" at all three levels shows everything.
+  assert.deepEqual(filterPosItems(items, '', '', '', '').map((i) => i.name), items.map((i) => i.name));
+  // Old three- and four-argument calls still work (no model filter).
+  assert.deepEqual(filterPosItems(items, '', 'Cases').map((i) => i.name),
+    ['Case iPhone 12', 'Case iPhone 15', 'Case iPhone 15 Pro', 'Case Galaxy S24', 'Case Pixel 8', 'Case generic', 'Case mystery']);
+  assert.deepEqual(filterPosItems(items, '', 'Cases', 'Apple').map((i) => i.name),
+    ['Case iPhone 12', 'Case iPhone 15', 'Case iPhone 15 Pro', 'Case generic', 'Case mystery']);
+});
+
+test('filterPosItems: items without a model only match "All"', () => {
+  const fifteen = filterPosItems(items, '', 'Cases', 'Apple', 'iPhone 15').map((i) => i.name);
+  assert.equal(fifteen.includes('Case generic'), false);
+  assert.equal(fifteen.includes('Case mystery'), false);
+  assert.ok(filterPosItems(items, '', 'Cases', 'Apple', '').some((i) => i.name === 'Case generic'));
+  assert.ok(filterPosItems(items, '', 'Cases', 'Apple', '').some((i) => i.name === 'Case mystery'));
+});
+
+test('filterPosItems: model combines with the text search', () => {
+  assert.deepEqual(filterPosItems(items, 'pro', 'Cases', 'Apple', 'iPhone 15').map((i) => i.name), ['Case iPhone 15 Pro']);
+  assert.deepEqual(filterPosItems(items, 'galaxy', 'Cases', 'Apple', 'iPhone 15').map((i) => i.name), []);
+});
+
+test('pagePOS renders the model row under the subcategory row', () => {
+  // Third row, empty until a subcategory is selected: the buttons are
+  // derived from that subcategory's items, "All" first.
+  assert.match(posJs, /id="models"/);
+  assert.match(posJs, /activeSubcategory \? posModels\(items, activeCategory, activeSubcategory\) : \[\]/);
+  assert.match(posJs, /\['', \.\.\.models\]\.map\(\(s\) => `<button class="btn\$\{s === activeModel \? ' primary' : ''\}" data-model=/);
+  assert.match(posJs, />\$\{s \? esc\(s\) : 'All'\}<\/button>/);
+  // The row is drawn on load (empty: no subcategory selected yet).
+  assert.match(posJs, /showCust\(null\); drawSubcats\(\); tiles\(\); draw\(\);/);
+  // Clicking a model selects it, marks it active and re-renders.
+  assert.match(posJs, /activeModel = b\.dataset\.model; drawModels\(\); tiles\(\);/);
+  // "All" is active by default at all three levels.
+  assert.match(posJs, /let activeCategory = '';/);
+  assert.match(posJs, /let activeSubcategory = '';/);
+  assert.match(posJs, /let activeModel = '';/);
+  // The tile list goes through the combined filter.
+  assert.match(posJs, /filterPosItems\(items, \$\('#q'\)\.value, activeCategory, activeSubcategory, activeModel\)/);
+});
+
+test('pagePOS: switching subcategory resets the model and redraws its row', () => {
+  // The model row hangs off the subcategory: redrawing the subcategory
+  // row resets the model selection and rebuilds the model row, so a
+  // model from the old brand can never stay selected.
+  const drawSubcats = extractBlockArrow(posJs, 'drawSubcats');
+  assert.match(drawSubcats, /activeModel = '';/);
+  assert.match(drawSubcats, /drawModels\(\);/);
+});
+
+test('item form: Category, Subcategory and Model are datalist inputs, not closed selects', () => {
+  // Still <input> elements (free typing), pointed at datalists.
+  assert.match(formJs, /inp\('category', i\?\.category, 'list="itemcats"'\)/);
+  assert.match(formJs, /inp\('subcategory', i\?\.subcategory, 'list="itemsubcats"'\)/);
+  assert.match(formJs, /inp\('model', i\?\.model, 'list="itemmodels"'\)/);
+  assert.doesNotMatch(formJs, /sel\('category'/);
+  assert.doesNotMatch(formJs, /sel\('subcategory'/);
+  assert.doesNotMatch(formJs, /sel\('model'/);
+  // The datalists are built from the existing items, with the same
+  // derivation as the POS.
+  assert.match(formJs, /<datalist id="itemmodels">\$\{itemModels\(items, \(i\?\.category \|\| ''\)\.trim\(\), \(i\?\.subcategory \|\| ''\)\.trim\(\)\)\.map\(\(s\) => `<option value="\$\{esc\(s\)\}">`\)\.join\(''\)\}<\/datalist>/);
+});
+
+test('item form: changing a level above refreshes the model list', () => {
+  // Typing or picking a category rebuilds the subcategory and model
+  // datalists; typing or picking a subcategory rebuilds the model one.
+  assert.match(formJs, /\$\('#itemmodels', m\)\.innerHTML = itemModels\(items, cat\.value\.trim\(\), sub\.value\.trim\(\)\)\.map\(\(s\) => `<option value="\$\{esc\(s\)\}">`\)\.join\(''\);/);
+  assert.match(formJs, /cat\.oninput = \(\) => \{/);
+  assert.match(formJs, /sub\.oninput = \(\) => \{/);
+});
+
+test('item form and details show the model field', () => {
+  assert.match(formJs, /field\('Model', inp\('model', i\?\.model, 'list="itemmodels"'\)\)/);
+  assert.match(js, /Model<\/td><td>\$\{esc\(i\.model\)\}<\/td>/);
+});
+
+test('migration appends the model column at the end', () => {
+  const db = fs.readFileSync(path.join(__dirname, '..', 'src', 'db.js'), 'utf8');
+  assert.match(db, /ALTER TABLE items ADD COLUMN model TEXT DEFAULT '';/);
+  // Appended after the subcategory migration, never inserted before an
+  // older one.
+  assert.ok(db.indexOf('ALTER TABLE items ADD COLUMN model') > db.indexOf('ALTER TABLE items ADD COLUMN subcategory'), 'model migration must be appended after the subcategory one');
+});
+
+test('saveItem stores the model like the category and subcategory', () => {
+  const services = fs.readFileSync(path.join(__dirname, '..', 'src', 'services.js'), 'utf8');
+  assert.match(services, /'subcategory', 'model', 'kind'/);
+});
+
+// ------------------------------------------------------------------ HTTP
+// Runs against a fresh Node server by default, or against any running
+// instance with TEST_URL (e.g. `npx wrangler dev` then
+// `TEST_URL=http://localhost:8787 npm test`).
+process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'orp-model-test-'));
+const app = process.env.TEST_URL ? null : require('../server');
+
+let base; let server; let cookie = '';
+const call = async (method, url, body, headers = {}) => {
+  const r = await fetch(base + url, { method, headers: { 'Content-Type': 'application/json', cookie, ...headers }, body: body ? JSON.stringify(body) : undefined });
+  const sc = r.headers.get('set-cookie'); if (sc) cookie = sc.split(';')[0];
+  return { status: r.status, body: await r.json() };
+};
+
+const EMAIL = 'o@x.com'; const PASSWORD = 'password123'; // same as app.test.js
+
+test.before(async () => {
+  if (!app) { base = process.env.TEST_URL.replace(/\/$/, ''); return; }
+  server = app.listen(0); await new Promise((r) => server.once('listening', r)); base = `http://127.0.0.1:${server.address().port}`;
+});
+test.after(() => server?.close());
+
+async function login() {
+  if (app) {
+    const s = await call('POST', '/api/setup', { name: 'Owner', email: EMAIL, password: PASSWORD, store_name: 'Test Shop' });
+    assert.equal(s.status, 200, JSON.stringify(s.body));
+  } else {
+    // Shared instance: another test file may still be setting it up, so
+    // wait for setup to finish instead of racing it — and never attempt
+    // a second setup while the other file asserts its own succeeds.
+    for (let i = 0; i < 120; i++) {
+      const st = await call('GET', '/api/status');
+      if (st.body.setup_required === false) break;
+      if (i === 119) {
+        const s = await call('POST', '/api/setup', { name: 'Owner', email: EMAIL, password: PASSWORD, store_name: 'Test Shop' });
+        assert.equal(s.status, 200, JSON.stringify(s.body));
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 500));
+    }
+  }
+  const r = await call('POST', '/api/login', { email: EMAIL, password: PASSWORD });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+}
+
+test('items keep their model over HTTP, create and update', async () => {
+  await login();
+  const created = (await call('POST', '/api/items', { name: 'Case iPhone 15', category: 'Cases', subcategory: 'Apple', model: 'iPhone 15', price: 20, stock: 5 })).body;
+  assert.equal(created.model, 'iPhone 15');
+  assert.equal(created.subcategory, 'Apple');
+  assert.equal(created.category, 'Cases');
+  const again = (await call('GET', `/api/items/${created.id}`)).body;
+  assert.equal(again.model, 'iPhone 15');
+  // The model is editable like the category and subcategory, and
+  // searchable via the item list the POS loads.
+  const updated = (await call('PUT', `/api/items/${created.id}`, { model: 'iPhone 12' })).body;
+  assert.equal(updated.model, 'iPhone 12');
+  const list = (await call('GET', '/api/items?q=Case%20iPhone')).body;
+  assert.ok(list.some((i) => i.id === created.id && i.model === 'iPhone 12'));
+  // An item saved without a model defaults to empty, like the category
+  // and subcategory fields.
+  const plain = (await call('POST', '/api/items', { name: 'Loose screw', category: 'Cables', price: 1, stock: 5 })).body;
+  assert.equal(plain.model, '');
+});

@@ -70,15 +70,18 @@ A Cloudflare install is a copy in the shop's GitHub account. It does **not** upd
 - Customer signature on the shop's terms, collected on screen by mouse, finger or pen.
 - Printable bench label and drop-off receipt.
 - Once a ticket is invoiced, its parts and labor are locked. Voiding the invoice unlocks them.
+- A ticket with no parts or labor bills its estimate when invoiced, even with retail products added.
+- The ticket closes automatically (Completed) once its invoice is paid in full — at the till, or later by a payment on the invoice. A deposit that covers the bill closes it at invoicing.
 
 ### Customer updates
 - Each ticket has a private tracking link. It shows status, progress, estimate, due date and technician updates, with no login. Internal notes and passcodes are never shown.
 - Automatic email and/or SMS when a ticket reaches chosen statuses. Default: Waiting for approval, Waiting for parts, Ready for pickup. Email needs Resend or SMTP; SMS needs Twilio. Either can also go to a webhook.
 
 ### Point of sale and invoices
-- Product tiles, search and barcode scanning (any USB/Bluetooth scanner that types). Category buttons above the tiles filter by the items' category (from the item's Category field); "All" shows everything.
+- Product tiles, search and barcode scanning (any USB/Bluetooth scanner that types). Category buttons above the tiles filter by the items' category (from the item's Category field); "All" shows everything. When a category is selected, a second row of subcategory buttons appears (from the item's Subcategory field — a brand inside the category, e.g. Tempered Glass → Apple, Samsung); when a subcategory is selected, a third row of model buttons appears (from the item's Model field — a model inside the brand, e.g. Cases → Apple → iPhone 12, iPhone 15). "All" at any level resets that level, and items with no subcategory or no model only show under "All" at that level.
+- Sell a repair at the till: type a ticket number to add it as one cart line at its billable amount (its parts & labor lines, or its estimate when it has none), add retail products, take one payment. One ticket per sale; already-invoiced, completed or cancelled tickets refuse with a clear message, and a ticket with nothing to bill refuses too. Deposits already taken on the ticket show as an amount still due. The ticket closes automatically (Completed) once its invoice is paid in full.
 - Edit quantity and price, discount, two configurable sales taxes (name + rate each, both on the pre-tax subtotal, with per-item taxable/non-taxable). Each tax shows as its own line on the invoice; set a rate to 0 to disable that tax. The shop's tax registration numbers (Settings → Store) print on the invoice and the 80 mm receipt when filled in.
-- **Tax-inclusive sales:** tick "Prix taxes incluses" in the POS when the prices entered already include the taxes. The invoice then works out the pre-tax subtotal (price ÷ (1 + sum of the tax rates)) and shows each tax separately, with a "Prix taxes incluses" note; the total stays the price the customer pays. The invoice remembers the choice, so a reprint shows the same note.
+- **Tax-inclusive sales:** tick the "TTC" box on a POS cart line when that item's price already includes the taxes. The invoice then works out that line's pre-tax subtotal (price ÷ (1 + sum of the tax rates)) and shows each tax separately, with the line marked "(TTC)"; other lines keep the normal tax-added math, so one invoice can mix both. A "Prix taxes incluses" note appears when at least one line is TTC, and the total stays the price the customer pays. Each line remembers its own choice, so a reprint shows the same marks. Invoices saved before per-line flags keep their whole-invoice flag and reprint as before. The same per-line TTC box exists on repair tickets (parts and labor): tick it when a part or labor price already includes the taxes, or flip it later on the ticket before invoicing; the repair invoice mixes TTC and taxed lines the same way.
 - Payment methods: cash (with change calculation), card, bank transfer, store credit, other.
 - **Card payments by design:** cards run on the shop's own terminal, so the shop keeps its processor and rates, and card numbers never enter OpenRepairPOS (no card data to protect, no processor lock-in). The payment is then recorded here. Public wording: present this as a benefit, not as a missing feature (owner decision 2026-11-04).
 - Partial payments and unpaid invoices. One-click invoice from a ticket.
@@ -90,7 +93,7 @@ A Cloudflare install is a copy in the shop's GitHub account. It does **not** upd
 - Store credit balance (managers can adjust it).
 
 ### Inventory and purchasing
-- Parts, retail products and services. SKU, barcode, category, cost, price, supplier, supplier SKU, low-stock level.
+- Parts, retail products and services. SKU, barcode, category, subcategory, model, cost, price, supplier, supplier SKU, low-stock level. Category, Subcategory and Model are dropdowns listing the values already used on other items; typing a new value creates it on save, and the subcategory list follows the category chosen in the form while the model list follows the category and subcategory chosen.
 - Low-stock alerts and full stock history with reasons, including returns to supplier (RMA).
 - Serial/IMEI numbers per item.
 - Stock count screen. CSV import.

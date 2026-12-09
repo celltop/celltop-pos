@@ -134,6 +134,32 @@ const MIGRATIONS = [
   `
   ALTER TABLE invoices ADD COLUMN tax_inclusive INTEGER NOT NULL DEFAULT 0;
   `,
+  // Tax-inclusive sales per line: each invoice line records whether its
+  // own price already included the taxes, so a mixed invoice (some lines
+  // taxes incluses, some not) reprints correctly. Old lines default to 0
+  // (tax-exclusive); the invoice-level flag above still drives the note
+  // for invoices saved before per-line flags existed.
+  `
+  ALTER TABLE invoice_lines ADD COLUMN tax_inclusive INTEGER NOT NULL DEFAULT 0;
+  `,
+  // Same per-line flag on repair lines: a part or labor line on a ticket
+  // can already include the taxes, and the repair invoice then extracts
+  // them for that line only. Old lines default to 0 (tax-exclusive).
+  `
+  ALTER TABLE ticket_items ADD COLUMN tax_inclusive INTEGER NOT NULL DEFAULT 0;
+  `,
+  // Subcategory inside a category (e.g. Tempered Glass → Apple, Samsung):
+  // free text on the item, like `category`; the POS derives its
+  // subcategory buttons from it. Old items default to '' (no subcategory).
+  `
+  ALTER TABLE items ADD COLUMN subcategory TEXT DEFAULT '';
+  `,
+  // Model inside a subcategory (e.g. Cases → Apple → iPhone 12, iPhone 15):
+  // free text on the item, like `category` and `subcategory`; the POS
+  // derives its model buttons from it. Old items default to '' (no model).
+  `
+  ALTER TABLE items ADD COLUMN model TEXT DEFAULT '';
+  `,
 ];
 
 function migrate() {

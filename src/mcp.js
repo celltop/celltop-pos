@@ -98,7 +98,7 @@ function buildServer(actor) {
     { ticket_id: z.number().int(), body: z.string(), type: z.enum(['internal', 'diagnostic']).default('internal') },
     WRITE, (a) => { S.addNote(a, actor); return S.getTicket(a.ticket_id); });
   tool('add_part_to_ticket', 'Add part or labor to ticket', 'Attach an inventory part (reserves stock) or a labor line to a ticket.',
-    { ticket_id: z.number().int(), item_id: z.number().int().optional(), description: z.string().optional(), qty: z.number().default(1), unit_price: z.number().optional() },
+    { ticket_id: z.number().int(), item_id: z.number().int().optional(), description: z.string().optional(), qty: z.number().default(1), unit_price: z.number().optional(), tax_inclusive: z.boolean().optional().describe('Line price already includes the taxes') },
     WRITE, (a) => S.addTicketItem(a, actor));
 
   // ---- quotes & inventory
@@ -118,8 +118,8 @@ function buildServer(actor) {
 
   // ---- invoices
   tool('create_invoice', 'Create invoice', 'Invoice a ticket (ticket_id) and/or ad-hoc lines. Ask the user before calling.',
-    { ticket_id: z.number().int().optional(), customer_id: z.number().int().optional(), discount: z.number().default(0),
-      lines: z.array(z.object({ item_id: z.number().int().optional(), description: z.string().optional(), qty: z.number().default(1), unit_price: z.number().optional() })).default([]) },
+    { ticket_id: z.number().int().optional(), customer_id: z.number().int().optional(), discount: z.number().default(0), ticket_tax_inclusive: z.boolean().optional().describe('Treat the ticket lines as tax-inclusive (POS ticket sale)'),
+      lines: z.array(z.object({ item_id: z.number().int().optional(), description: z.string().optional(), qty: z.number().default(1), unit_price: z.number().optional(), tax_inclusive: z.boolean().optional().describe('Line price already includes the taxes') })).default([]) },
     WRITE, (a) => S.createInvoice(a, actor));
   tool('get_invoice', 'Get invoice', 'Invoice with lines, payments and balance. Accepts id or number.',
     { invoice: z.union([z.number(), z.string()]) }, READ, ({ invoice }) => S.getInvoice(invoice));

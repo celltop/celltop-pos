@@ -1,11 +1,18 @@
 'use strict';
-// Tax-inclusive sales (Quebec): when the POS "Prix taxes incluses" box is
-// checked, the entered prices already include TPS + TVQ and the invoice
-// extracts the taxes (price ÷ 1.14975) instead of adding them on top.
-// The discount applies to the tax-inclusive amount before extraction.
-// These tests fail without the change: calcTotals used to only add taxes
-// on top, createInvoice had nowhere to store the flag, and the invoice
-// builders had no "taxes incluses" mention.
+// Tax-inclusive sales (Quebec), PER LINE: a cart/invoice line whose
+// "TTC" box is ticked has a price that already includes TPS + TVQ, and the
+// invoice extracts the taxes for that line only (price ÷ 1.14975) instead
+// of adding them on top. Other lines keep the normal tax-added math, so
+// one invoice can mix both. The same per-line flag exists on repair
+// lines (ticket parts and labor): set it when the line is added, or flip
+// it on the ticket before invoicing; the repair invoice mixes TTC and
+// taxed lines the same way. The discount is shared pro-rata between
+// lines by gross amount and applies before extraction on inclusive lines.
+// The whole-invoice `tax_inclusive` flag is kept for backward
+// compatibility (old API callers, old invoices): it marks every line.
+// These tests fail without the change: calcTotals used to only know the
+// whole-invoice flag, createInvoice had nowhere to store a per-line flag,
+// and the invoice builders had no per-line "TTC" mention.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -78,6 +85,66 @@ test('calcTotals tax-inclusive with no active tax is the gross price', () => {
   assert.deepEqual(
     calcTotals([{ qty: 1, unit_price: 10, taxable: 1 }], 0, [], { tax_inclusive: true }),
     { subtotal: 10, discount: 0, taxes: [], tax: 0, total: 10 });
+});
+
+test('calcTotals mixes inclusive and exclusive lines on one invoice', () => {
+  // 114,98 $ TTC (base 100,00 $) + 100,00 $ HT (taxes 5,00 $ + 9,98 $) :
+  // sous-total 200,00 $, taxes 10,00 $ + 19,95 $, total 229,96 $ — the
+  // price the customer pays (114,98 $ + 100,00 $ + 14,98 $).
+  assert.deepEqual(
+    calcTotals([
+      { qty: 1, unit_price: 114.98, taxable: 1, tax_inclusive: 1 },
+      { qty: 1, unit_price: 100, taxable: 1 },
+    ], 0, TAXES),
+    { subtotal: 200, discount: 0, taxes: [{ name: 'TPS', rate: 5, amount: 10 }, { name: 'TVQ', rate: 9.975, amount: 19.95 }], tax: 29.95, total: 229.96 });
+});
+
+test('calcTotals mixed invoice shares the discount pro-rata per line', () => {
+  // 21,50 $ off 214,98 $: the inclusive line keeps 103,48 $ net (base
+  // 90,00 $), the exclusive line 90,00 $ net. Sous-total 180,00 $,
+  // taxes 9,00 $ + 17,95 $, total 206,96 $ = price paid (103,48 $ +
+  // 90,00 $ + 13,48 $ of tax on the exclusive line).
+  const t = calcTotals([
+    { qty: 1, unit_price: 114.98, taxable: 1, tax_inclusive: 1 },
+    { qty: 1, unit_price: 100, taxable: 1 },
+  ], 21.5, TAXES);
+  assert.equal(t.subtotal, 180);
+  assert.equal(t.discount, 21.5);
+  assert.deepEqual(t.taxes, [{ name: 'TPS', rate: 5, amount: 9 }, { name: 'TVQ', rate: 9.975, amount: 17.95 }]);
+  assert.equal(t.tax, 26.95);
+  assert.equal(t.total, 206.96);
+});
+
+test('calcTotals honours the per-line flag without the whole-invoice flag', () => {
+  assert.deepEqual(
+    calcTotals([{ qty: 1, unit_price: 114.98, taxable: 1, tax_inclusive: 1 }], 0, TAXES),
+    { subtotal: 100, discount: 0, taxes: TAXES_BREAKDOWN, tax: 14.98, total: 114.98 });
+  // An explicit 0 stays tax-exclusive.
+  assert.deepEqual(
+    calcTotals([{ qty: 1, unit_price: 100, taxable: 1, tax_inclusive: 0 }], 0, TAXES),
+    { subtotal: 100, discount: 0, taxes: TAXES_BREAKDOWN, tax: 14.98, total: 114.98 });
+});
+
+test('calcTotals extracts the base per inclusive line, not on the total', () => {
+  // Two 3,33 $ TTC lines: 2,90 $ + 2,90 $ = 5,80 $ (an aggregate
+  // extraction over 6,66 $ would give 5,79 $). Total stays 6,66 $.
+  const t = calcTotals([
+    { qty: 1, unit_price: 3.33, taxable: 1, tax_inclusive: 1 },
+    { qty: 1, unit_price: 3.33, taxable: 1, tax_inclusive: 1 },
+  ], 0, TAXES);
+  assert.equal(t.subtotal, 5.8);
+  assert.deepEqual(t.taxes, [{ name: 'TPS', rate: 5, amount: 0.29 }, { name: 'TVQ', rate: 9.975, amount: 0.58 }]);
+  assert.equal(t.total, 6.66);
+});
+
+test('calcTotals per-line flag on a non-taxable line keeps its price', () => {
+  const t = calcTotals([
+    { qty: 1, unit_price: 114.98, taxable: 1, tax_inclusive: 1 },
+    { qty: 1, unit_price: 10, taxable: 0, tax_inclusive: 1 },
+  ], 0, TAXES);
+  assert.equal(t.subtotal, 110);
+  assert.deepEqual(t.taxes, TAXES_BREAKDOWN);
+  assert.equal(t.total, 124.98);
 });
 
 // ------------------------------------------------------------------ HTTP
@@ -175,13 +242,97 @@ test('tax-inclusive invoice over HTTP persists the flag and re-displays', async 
     assert.equal(inv.total, 114.98);
     assert.equal(inv.tax_inclusive, 0);
   });
+
+  await t.test('mixed invoice: per-line flags, one line TTC and one taxed', async () => {
+    await ensureTaxes();
+    const inv = (await call('POST', '/api/invoices', { lines: [
+      { description: 'Accessoire', unit_price: 114.98, tax_inclusive: true },
+      { description: 'Coque', unit_price: 100 },
+    ] })).body;
+    assert.equal(inv.subtotal, 200);
+    assert.deepEqual(inv.taxes, [{ name: 'TPS', rate: 5, amount: 10 }, { name: 'TVQ', rate: 9.975, amount: 19.95 }]);
+    assert.equal(inv.tax, 29.95);
+    assert.equal(inv.total, 229.96);
+    assert.equal(inv.tax_inclusive, 1);
+    // Re-read: each line keeps its own flag.
+    const again = (await call('GET', `/api/invoices/${inv.id}`)).body;
+    assert.equal(again.tax_inclusive, 1);
+    assert.equal(again.lines[0].tax_inclusive, 1);
+    assert.equal(again.lines[1].tax_inclusive, 0);
+    assert.equal(again.total, 229.96);
+  });
+
+  await t.test('legacy whole-invoice flag still marks every line', async () => {
+    await ensureTaxes();
+    const inv = (await call('POST', '/api/invoices', { lines: [{ description: 'Accessoire', unit_price: 114.98 }], tax_inclusive: true })).body;
+    assert.equal(inv.subtotal, 100);
+    assert.equal(inv.total, 114.98);
+    assert.equal(inv.tax_inclusive, 1);
+    const again = (await call('GET', `/api/invoices/${inv.id}`)).body;
+    assert.equal(again.lines[0].tax_inclusive, 1);
+  });
+
+  await t.test('ticket part TTC flows into the repair invoice', async () => {
+    await ensureTaxes();
+    const cust = (await call('POST', '/api/customers', { first_name: 'Mehdi', phone: '514-555-0100' })).body;
+    const part = (await call('POST', '/api/items', { name: 'iPhone 13 Screen', cost: 50, price: 114.98, stock: 5 })).body;
+    const tk = (await call('POST', '/api/tickets', { customer_id: cust.id, brand: 'Apple', model: 'iPhone 13', issue: 'cracked' })).body;
+    await call('POST', `/api/tickets/${tk.id}/items`, { item_id: part.id, qty: 1, tax_inclusive: true });
+    await call('POST', `/api/tickets/${tk.id}/items`, { description: 'Main-d’œuvre', unit_price: 100, kind: 'labor' });
+    const before = (await call('GET', `/api/tickets/${tk.id}`)).body;
+    assert.equal(before.items[0].tax_inclusive, 1);
+    assert.equal(before.items[1].tax_inclusive, 0);
+    const inv = (await call('POST', `/api/tickets/${tk.id}/invoice`)).body;
+    assert.equal(inv.subtotal, 200);
+    assert.deepEqual(inv.taxes, [{ name: 'TPS', rate: 5, amount: 10 }, { name: 'TVQ', rate: 9.975, amount: 19.95 }]);
+    assert.equal(inv.tax, 29.95);
+    assert.equal(inv.total, 229.96);
+    assert.equal(inv.tax_inclusive, 1);
+    const again = (await call('GET', `/api/invoices/${inv.id}`)).body;
+    assert.equal(again.lines[0].tax_inclusive, 1);
+    assert.equal(again.lines[1].tax_inclusive, 0);
+    assert.equal(again.ticket_number, tk.number);
+  });
+
+  await t.test('TTC flag toggles on a ticket line, locked once invoiced', async () => {
+    await ensureTaxes();
+    const cust = (await call('POST', '/api/customers', { first_name: 'Sara', phone: '514-555-0101' })).body;
+    const tk = (await call('POST', '/api/tickets', { customer_id: cust.id, brand: 'Apple', model: 'iPhone 13', issue: 'battery' })).body;
+    await call('POST', `/api/tickets/${tk.id}/items`, { description: 'Main-d’œuvre', unit_price: 50, kind: 'labor' });
+    const lineId = (await call('GET', `/api/tickets/${tk.id}`)).body.items[0].id;
+    const on = (await call('PUT', `/api/tickets/${tk.id}/items/${lineId}`, { tax_inclusive: true })).body;
+    assert.equal(on.items[0].tax_inclusive, 1);
+    const off = (await call('PUT', `/api/tickets/${tk.id}/items/${lineId}`, { tax_inclusive: false })).body;
+    assert.equal(off.items[0].tax_inclusive, 0);
+    await call('POST', `/api/tickets/${tk.id}/invoice`);
+    assert.equal((await call('PUT', `/api/tickets/${tk.id}/items/${lineId}`, { tax_inclusive: true })).status, 400);
+  });
+
+  await t.test('ticket lines without the flag stay exclusive', async () => {
+    await ensureTaxes();
+    const cust = (await call('POST', '/api/customers', { first_name: 'Léa', phone: '514-555-0102' })).body;
+    const part = (await call('POST', '/api/items', { name: 'iPhone 13 Battery', cost: 30, price: 114.98, stock: 5 })).body;
+    const tk = (await call('POST', '/api/tickets', { customer_id: cust.id, brand: 'Apple', model: 'iPhone 13', issue: 'battery' })).body;
+    await call('POST', `/api/tickets/${tk.id}/items`, { item_id: part.id, qty: 1 });
+    await call('POST', `/api/tickets/${tk.id}/items`, { description: 'Main-d’œuvre', unit_price: 100, kind: 'labor' });
+    const inv = (await call('POST', `/api/tickets/${tk.id}/invoice`)).body;
+    assert.equal(inv.subtotal, 214.98);
+    assert.deepEqual(inv.taxes, [{ name: 'TPS', rate: 5, amount: 10.75 }, { name: 'TVQ', rate: 9.975, amount: 21.44 }]);
+    assert.equal(inv.total, 247.17);
+    assert.equal(inv.tax_inclusive, 0);
+  });
 });
 
-test('migration appends the tax_inclusive column at the end', () => {
+test('migration appends the per-line tax_inclusive columns at the end', () => {
   const db = fs.readFileSync(path.join(__dirname, '..', 'src', 'db.js'), 'utf8');
   assert.match(db, /ALTER TABLE invoices ADD COLUMN tax_inclusive INTEGER NOT NULL DEFAULT 0;/);
+  assert.match(db, /ALTER TABLE invoice_lines ADD COLUMN tax_inclusive INTEGER NOT NULL DEFAULT 0;/);
+  assert.match(db, /ALTER TABLE ticket_items ADD COLUMN tax_inclusive INTEGER NOT NULL DEFAULT 0;/);
   // Appended after the two-tax migration, never inserted before an older one.
   assert.ok(db.indexOf('tax_inclusive') > db.indexOf('ADD COLUMN taxes'), 'migration must be appended after the taxes migration');
+  // The per-line columns come after the invoice-level one.
+  assert.ok(db.indexOf('ALTER TABLE invoice_lines ADD COLUMN tax_inclusive') > db.indexOf('ALTER TABLE invoices ADD COLUMN tax_inclusive'), 'per-line migration must be appended after the invoice-level one');
+  assert.ok(db.indexOf('ALTER TABLE ticket_items ADD COLUMN tax_inclusive') > db.indexOf('ALTER TABLE invoice_lines ADD COLUMN tax_inclusive'), 'ticket-items migration must be appended after the invoice-lines one');
 });
 
 // ------------------------------------------------------------------ frontend
@@ -229,13 +380,60 @@ function loadDoc() {
   return (inv) => build(docHeadStub, escStub, moneyStub, (s) => s || '', SStub, inv);
 }
 
-test('POS checkbox sends tax_inclusive and extracts with the same formula', () => {
-  assert.match(js, /id="taxinc"/);
-  assert.match(js, /Prix taxes incluses/);
-  assert.match(js, /taxInclusive = e\.target\.checked/);
-  assert.match(js, /tax_inclusive: taxInclusive/);
-  // Same extraction as the server: base = gross ÷ (1 + sum of active rates).
+test('POS has a TTC checkbox per cart line, no per-sale checkbox', () => {
+  // The whole-sale box is gone: each cart line carries its own flag.
+  assert.doesNotMatch(js, /id="taxinc"/, 'per-sale checkbox must be gone');
+  assert.doesNotMatch(js, /taxInclusive = e\.target\.checked/, 'per-sale checkbox handler must be gone');
+  assert.doesNotMatch(js, /tax_inclusive: taxInclusive/, 'the sale must not send a whole-invoice flag');
+  assert.doesNotMatch(js, /let taxInclusive/, 'per-sale variable must be gone');
+  // Per-line: a TTC checkbox in every cart row, wired to that line only.
+  assert.match(js, /data-t="\$\{i\}"/);
+  assert.match(js, /> TTC</);
+  assert.match(js, /tax_inclusive: false/);
+  assert.match(js, /cart\[x\.dataset\.t\]\.tax_inclusive = x\.checked/);
+  // The cart totals mirror the server: per-line extraction, same formula.
+  assert.match(js, /l\.tax_inclusive/);
   assert.match(js, /\/ \(1 \+ rateSum\)/);
+  assert.match(js, /Prix taxes incluses/);
+});
+
+test('ticket page has a TTC checkbox per repair line', () => {
+  // One checkbox per parts & labor row, flipping that line only (PUT).
+  assert.match(js, /<th>TTC<\/th>/);
+  assert.match(js, /data-ttc="\$\{i\.id\}"/);
+  assert.match(js, /PUT\(`\/tickets\/\$\{t\.id\}\/items\/\$\{x\.dataset\.ttc\}`/);
+  // Invoiced tickets show a static TTC mark instead of the checkbox.
+  assert.match(js, /<span class="muted small">TTC<\/span>/);
+  // The flag is set where repair lines are entered: the Add labor form
+  // and the Add part picker.
+  assert.match(js, /name="tax_inclusive"/);
+  assert.match(js, /id="ttc"/);
+  assert.match(js, /tax_inclusive: ttc/);
+  // The ticket total no longer claims to be "before tax": TTC lines
+  // already carry their tax in the entered price.
+  assert.doesNotMatch(js, /Total \(before tax\)/);
+});
+
+test('MCP add_part_to_ticket accepts the per-line flag', () => {
+  const mcp = fs.readFileSync(path.join(__dirname, '..', 'src', 'mcp.js'), 'utf8');
+  assert.match(mcp, /add_part_to_ticket/);
+  assert.match(mcp, /tax_inclusive: z\.boolean\(\)/);
+});
+
+test('repair invoice from a ticket renders TTC lines the same way', () => {
+  const ticketInv = {
+    ...mixedInv,
+    ticket_number: 'T-42', warranty_days: 30,
+  };
+  const receipt80 = loadReceipt80();
+  const doc = loadDoc();
+  for (const [name, render] of [['receipt80', receipt80], ['doc', doc]]) {
+    const html = render(ticketInv);
+    assert.match(html, /Accessoire \(TTC\)/, name + ': inclusive repair line not marked TTC');
+    assert.doesNotMatch(html, /Coque \(TTC\)/, name + ': exclusive repair line wrongly marked TTC');
+    assert.match(html, /Prix taxes incluses/, name + ': missing note on a mixed repair invoice');
+    assert.match(html, /T-42/, name + ': ticket number missing');
+  }
 });
 
 test('80mm receipt and A4 invoice show "Prix taxes incluses" only when flagged', () => {
@@ -250,5 +448,44 @@ test('80mm receipt and A4 invoice show "Prix taxes incluses" only when flagged',
     assert.match(html, /TVQ \(9\.975%\)/);
     const plain = render({ ...inclInv, tax_inclusive: 0 });
     assert.doesNotMatch(plain, /Prix taxes incluses/, name + ': mention shown on a tax-exclusive invoice');
+  }
+});
+
+const mixedInv = {
+  ...inclInv,
+  tax_inclusive: 1,
+  lines: [
+    { description: 'Accessoire', qty: 1, unit_price: 114.98, tax_inclusive: 1 },
+    { description: 'Coque', qty: 1, unit_price: 100, tax_inclusive: 0 },
+  ],
+  subtotal: 200, discount: 0,
+  taxes: [{ name: 'TPS', rate: 5, amount: 10 }, { name: 'TVQ', rate: 9.975, amount: 19.95 }],
+  total: 229.96, paid: 229.96, balance: 0,
+  payments: [{ method: 'cash', amount: 229.96, created_at: '2026-12-08 10:00:00' }],
+};
+
+test('mixed invoice marks only its inclusive lines TTC, note when any line is TTC', () => {
+  const receipt80 = loadReceipt80();
+  const doc = loadDoc();
+  for (const [name, render] of [['receipt80', receipt80], ['doc', doc]]) {
+    const html = render(mixedInv);
+    assert.match(html, /Accessoire \(TTC\)/, name + ': inclusive line not marked TTC');
+    assert.doesNotMatch(html, /Coque \(TTC\)/, name + ': exclusive line wrongly marked TTC');
+    assert.match(html, /Prix taxes incluses/, name + ': missing note on a mixed invoice');
+    assert.match(html, /\$229\.96/, name + ': total must stay the price paid');
+  }
+  // No inclusive line at all: no TTC mark, no note — even with the
+  // invoice flag off and lines unflagged.
+  const plainInv = { ...mixedInv, tax_inclusive: 0, lines: mixedInv.lines.map((l) => ({ ...l, tax_inclusive: 0 })) };
+  for (const [name, render] of [['receipt80', receipt80], ['doc', doc]]) {
+    const html = render(plainInv);
+    assert.doesNotMatch(html, /\(TTC\)/, name + ': TTC mark shown with no inclusive line');
+    assert.doesNotMatch(html, /Prix taxes incluses/, name + ': note shown with no inclusive line');
+  }
+  // The note also follows the per-line flags alone (invoice flag off):
+  // a re-read invoice whose flag was never set still shows it.
+  const linesOnly = { ...mixedInv, tax_inclusive: 0 };
+  for (const [name, render] of [['receipt80', receipt80], ['doc', doc]]) {
+    assert.match(render(linesOnly), /Prix taxes incluses/, name + ': note missing when only lines are flagged');
   }
 });
