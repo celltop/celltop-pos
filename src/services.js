@@ -507,17 +507,22 @@ function addTicketItem({ ticket_id, item_id = null, description, qty = 1, unit_p
     return getTicket(ticket_id);
   });
 }
-// Flip the per-line "taxes incluses" flag on a repair line, before the
-// ticket is invoiced. The price itself never changes here — only whether
-// it already includes the taxes when the repair is invoiced.
-function updateTicketItem({ ticket_id, line_id, tax_inclusive }, actor) {
+// Flip the per-line "taxes incluses" flag — and change a line's price —
+// on a repair line, before the ticket is invoiced. The price itself is
+// the shop's call (a part taken below catalog price, a labor discount):
+// it never changes once the ticket is invoiced.
+function updateTicketItem({ ticket_id, line_id, tax_inclusive, unit_price }, actor) {
   return tx(() => {
     const line = get('SELECT * FROM ticket_items WHERE id = ? AND ticket_id = ?', line_id, ticket_id);
     if (!line) throw notFound('Line');
     const t = get('SELECT id, invoice_id FROM tickets WHERE id = ?', ticket_id);
     if (!t) throw notFound('Ticket');
     if (t.invoice_id) throw new AppError('Ticket is already invoiced — void the invoice first to change parts or labor');
-    run('UPDATE ticket_items SET tax_inclusive = ? WHERE id = ?', tax_inclusive ? 1 : 0, line_id);
+    const sets = []; const vals = [];
+    if (tax_inclusive !== undefined && tax_inclusive !== null) { sets.push('tax_inclusive = ?'); vals.push(tax_inclusive ? 1 : 0); }
+    if (unit_price !== undefined && unit_price !== null) { sets.push('unit_price = ?'); vals.push(Math.max(0, money(unit_price))); }
+    if (!sets.length) return getTicket(ticket_id);
+    run(`UPDATE ticket_items SET ${sets.join(', ')} WHERE id = ?`, ...vals, line_id);
     return getTicket(ticket_id);
   });
 }

@@ -1,9 +1,12 @@
 'use strict';
 // TPS/TVQ registration numbers on invoices and receipts (BATCH-LIST §7).
-// The numbers live in Settings → Store (tax1_number / tax2_number) and are
-// shown on the A4 invoice / repair receipt (docHead) and the 80 mm receipt
-// (receipt80) only when filled in — the defaults are empty, the real
-// numbers are typed in by the shop owner after deployment, never hardcoded.
+// The numbers live in Settings → Store (tax1_number / tax2_number) and
+// are shown on the A4 invoice (docHead with showTaxNumbers) and the
+// 80 mm invoice receipt (receipt80) only when filled in — the defaults
+// are empty, the real numbers are typed in by the shop owner after
+// deployment, never hardcoded. They NEVER appear on a ticket receipt
+// (A4 or 80 mm) or on a purchase order: docHead hides them unless the
+// caller asks for them, and only the invoice does.
 // The client-side builders are pulled out of public/app.js and run with
 // stubbed helpers, same approach as the 80 mm receipt test in app.test.js.
 // All numbers below are obviously fictitious (999…).
@@ -17,10 +20,18 @@ process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'orp-taxnum-test-')
 const app = process.env.TEST_URL ? null : require('../server');
 
 let base; let server; let cookie = '';
-const call = async (method, url, body, headers = {}) => {
+const call = async (method, url, body, headers = {}, _retried = false) => {
   const r = await fetch(base + url, { method, headers: { 'Content-Type': 'application/json', cookie, ...headers }, body: body ? JSON.stringify(body) : undefined });
   const sc = r.headers.get('set-cookie'); if (sc) cookie = sc.split(';')[0];
-  return { status: r.status, body: await r.json() };
+  const res = { status: r.status, body: await r.json() };
+  // Another test file signs the shared owner out mid-run (app.test.js
+  // calls POST /logout, which bumps session_version and kills every
+  // session of that user): sign in again and retry the call once.
+  if (res.status === 401 && !_retried && !url.endsWith('/api/login') && !url.endsWith('/api/setup')) {
+    const l = await call('POST', '/api/login', { email: EMAIL, password: PASSWORD }, {}, true);
+    if (l.status === 200) return call(method, url, body, headers, true);
+  }
+  return res;
 };
 
 test.before(async () => {
@@ -117,13 +128,27 @@ test('tax numbers default to empty and are stored via settings', async () => {
   assert.match(js, /'tax2_number'/);
 });
 
-test('docHead (A4 invoice / repair receipt) shows the numbers only when set', () => {
-  const withNumbers = loadDocHead(SWithNumbers)('Facture', 'INV-1', '2026-12-07 10:00:00');
+test('docHead (A4) shows the numbers only for invoices, only when set', () => {
+  // The invoice asks for them (4th argument); anything else gets none.
+  const withNumbers = loadDocHead(SWithNumbers)('Facture', 'INV-1', '2026-12-07 10:00:00', true);
   assert.match(withNumbers, /N° TPS : 999999999RT0001/);
   assert.match(withNumbers, /N° TVQ : 9999999999TQ0001/);
-  const empty = loadDocHead(SEmpty)('Facture', 'INV-1', '2026-12-07 10:00:00');
+  const empty = loadDocHead(SEmpty)('Facture', 'INV-1', '2026-12-07 10:00:00', true);
   assert.doesNotMatch(empty, /N° TPS/);
   assert.doesNotMatch(empty, /N° TVQ/);
+  // Default callers (ticket receipt, purchase order) never see them,
+  // even with the numbers filled in.
+  const notInvoice = loadDocHead(SWithNumbers)('Reçu de réparation', 'T-1001', '2026-12-07 10:00:00');
+  assert.doesNotMatch(notInvoice, /N° TPS/);
+  assert.doesNotMatch(notInvoice, /N° TVQ/);
+});
+
+test('only the invoice asks docHead for the tax numbers', () => {
+  assert.match(js, /docHead\(i\.status === 'paid' \? 'Reçu' : 'Facture', i\.number, i\.created_at, true\)/);
+  assert.match(js, /docHead\('Reçu de réparation', t\.number, t\.created_at\)/);
+  assert.match(js, /docHead\('Purchase order', p\.number, p\.created_at\)/);
+  assert.ok(!js.includes("docHead('Reçu de réparation', t.number, t.created_at, true)"), 'ticket receipt asks for the tax numbers');
+  assert.ok(!js.includes("docHead('Purchase order', p.number, p.created_at, true)"), 'purchase order asks for the tax numbers');
 });
 
 test('receipt80 shows the numbers only when set', () => {

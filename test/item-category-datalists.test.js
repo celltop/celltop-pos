@@ -118,10 +118,18 @@ process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'orp-itemcats-test-
 const app = process.env.TEST_URL ? null : require('../server');
 
 let base; let server; let cookie = '';
-const call = async (method, url, body, headers = {}) => {
+const call = async (method, url, body, headers = {}, _retried = false) => {
   const r = await fetch(base + url, { method, headers: { 'Content-Type': 'application/json', cookie, ...headers }, body: body ? JSON.stringify(body) : undefined });
   const sc = r.headers.get('set-cookie'); if (sc) cookie = sc.split(';')[0];
-  return { status: r.status, body: await r.json() };
+  const res = { status: r.status, body: await r.json() };
+  // Another test file signs the shared owner out mid-run (app.test.js
+  // calls POST /logout, which bumps session_version and kills every
+  // session of that user): sign in again and retry the call once.
+  if (res.status === 401 && !_retried && !url.endsWith('/api/login') && !url.endsWith('/api/setup')) {
+    const l = await call('POST', '/api/login', { email: EMAIL, password: PASSWORD }, {}, true);
+    if (l.status === 200) return call(method, url, body, headers, true);
+  }
+  return res;
 };
 
 const EMAIL = 'o@x.com'; const PASSWORD = 'password123'; // same as app.test.js
