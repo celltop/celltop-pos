@@ -68,6 +68,7 @@ add('POST', '/tickets/:id/notes', 'tech', (c) => {
   return S.getTicket(c.id);
 });
 add('POST', '/tickets/:id/items', 'tech', (c) => S.addTicketItem({ ...c.body, ticket_id: c.id }, c.user));
+add('PUT', '/tickets/:id/items/:line', 'tech', (c) => S.updateTicketItem({ ...c.body, ticket_id: c.id, line_id: Number(c.params.line) }, c.user));
 add('DELETE', '/tickets/:id/items/:line', 'tech', (c) => S.removeTicketItem({ ticket_id: c.id, line_id: Number(c.params.line) }, c.user));
 add('POST', '/tickets/:id/invoice', 'tech', (c) => S.createInvoice({ ...c.body, ticket_id: c.id }, c.user));
 add('POST', '/tickets/:id/deposits', 'tech', (c) => S.addDeposit({ ...c.body, ticket_id: c.id }, c.user));

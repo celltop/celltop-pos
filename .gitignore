@@ -3,3 +3,6 @@ data/
 .env
 *.db
 *.db-*
+.wrangler/
+
+BATCH-LIST.md

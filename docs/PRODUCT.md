@@ -63,21 +63,23 @@ A Cloudflare install is a copy in the shop's GitHub account. It does **not** upd
 - Custom statuses in the shop's own order. Default: New → Diagnosing → Waiting for approval → Waiting for parts → In repair → Ready for pickup → Completed / Cancelled.
 - List view and drag-and-drop board view. Overdue tickets are highlighted. Filter by status, technician and text.
 - Assign a technician. Internal notes (staff only) and diagnostic notes (shown to the customer).
-- Parts and labor lines. Parts come out of stock when added and go back when removed.
+- Parts and labor lines. Parts come out of stock when added and go back when removed. The price of a part or labor line can be changed when adding it or later on the ticket, before invoicing — a part sold below its catalog price, a labor discount.
 - **Deposits** taken at check-in or later. They're applied to the invoice automatically. Any excess becomes store credit.
 - **Job timer:** start/stop per technician, plus manual time entries.
 - Warranty days per ticket.
-- Customer signature on the shop's terms, collected on screen by mouse, finger or pen.
-- Printable bench label and drop-off receipt.
+- Printable bench label and repair receipt (A4 and 80 mm thermal), with a QR code for the tracking link. The receipt shows the price estimate but no promised date, and no customer line at all when the ticket is a walk-in (never "Client de passage"). The due date still shows on the staff ticket page, lists, board and bench label.
 - Once a ticket is invoiced, its parts and labor are locked. Voiding the invoice unlocks them.
+- A ticket with no parts or labor bills its estimate when invoiced, even with retail products added.
+- The ticket closes automatically (Completed) once its invoice is paid in full. A deposit that covers the bill closes it at invoicing.
 
 ### Customer updates
-- Each ticket has a private tracking link. It shows status, progress, estimate, due date and technician updates, with no login. Internal notes and passcodes are never shown.
+- Each ticket has a private tracking link. It shows status, progress, estimate, due date and technician updates, with no login. Internal notes and passcodes are never shown. The page carries no "Powered by" branding.
 - Automatic email and/or SMS when a ticket reaches chosen statuses. Default: Waiting for approval, Waiting for parts, Ready for pickup. Email needs Resend or SMTP; SMS needs Twilio. Either can also go to a webhook.
 
 ### Point of sale and invoices
-- Product tiles, search and barcode scanning (any USB/Bluetooth scanner that types).
-- Edit quantity and price, discount, two configurable sales taxes (name + rate each, both on the pre-tax subtotal, with per-item taxable/non-taxable). Each tax shows as its own line on the invoice; set a rate to 0 to disable that tax.
+- Product tiles, search and barcode scanning (any USB/Bluetooth scanner that types). Category buttons above the tiles filter by the items' category (from the item's Category field); "All" shows everything. When a category is selected, a second row of subcategory buttons appears (from the item's Subcategory field — a brand inside the category, e.g. Tempered Glass → Apple, Samsung); when a subcategory is selected, a third row of model buttons appears (from the item's Model field — a model inside the brand, e.g. Cases → Apple → iPhone 12, iPhone 15). "All" at any level resets that level, and items with no subcategory or no model only show under "All" at that level.
+- Edit quantity, price and description, discount, two configurable sales taxes (name + rate each, both on the pre-tax subtotal, with per-item taxable/non-taxable). Each cart line has an editable description (pre-filled with the item name); the description is stored on the invoice line and prints on the invoice and the 80 mm receipt. Each tax shows as its own line on the invoice; set a rate to 0 to disable that tax. The shop's tax registration numbers (Settings → Store) print on the invoice (A4 and 80 mm) when filled in — never on ticket receipts or purchase orders.
+- **Tax-inclusive sales:** tick the "TTC" box on a POS cart line when that item's price already includes the taxes. The invoice then works out that line's pre-tax subtotal (price ÷ (1 + sum of the tax rates)) and shows each tax separately, with the line marked "(TTC)"; other lines keep the normal tax-added math, so one invoice can mix both. A "Prix taxes incluses" note appears when at least one line is TTC, and the total stays the price the customer pays. Each line remembers its own choice, so a reprint shows the same marks. Invoices saved before per-line flags keep their whole-invoice flag and reprint as before. The same per-line TTC box exists on repair tickets (parts and labor): tick it when a part or labor price already includes the taxes, or flip it later on the ticket before invoicing; the repair invoice mixes TTC and taxed lines the same way.
 - Payment methods: cash (with change calculation), card, bank transfer, store credit, other.
 - **Card payments by design:** cards run on the shop's own terminal, so the shop keeps its processor and rates, and card numbers never enter OpenRepairPOS (no card data to protect, no processor lock-in). The payment is then recorded here. Public wording: present this as a benefit, not as a missing feature (owner decision 2026-11-04).
 - Partial payments and unpaid invoices. One-click invoice from a ticket.
@@ -89,15 +91,17 @@ A Cloudflare install is a copy in the shop's GitHub account. It does **not** upd
 - Store credit balance (managers can adjust it).
 
 ### Inventory and purchasing
-- Parts, retail products and services. SKU, barcode, category, cost, price, supplier, supplier SKU, low-stock level.
+- Parts, retail products and services. SKU, barcode, category, subcategory, model, cost, price, supplier, supplier SKU, low-stock level. Category, Subcategory and Model are dropdowns listing the values already used on other items; typing a new value creates it on save, and the subcategory list follows the category chosen in the form while the model list follows the category and subcategory chosen.
 - Low-stock alerts and full stock history with reasons, including returns to supplier (RMA).
 - Serial/IMEI numbers per item.
+- **Unique devices (phones, computers):** "New device" in Inventory, next to "New item", adds one unit with a serial / IMEI (required, unique), brand, model, battery %, grade (A excellent, B good, C acceptable), color, storage and price. A device has stock of 1 and files under Devices → brand → model, so the till finds it like any item. At the till its serial is marked sold and the invoice line prints the IMEI, battery and grade (added by the server, so the cashier cannot erase them); a sold device cannot be added to a cart or sold a second time, and voiding its sale puts the serial back in stock. Attaching a device to a repair reserves it the same way until the line is removed.
 - Stock count screen. CSV import.
 - Purchase orders: create, mark ordered, receive in full or in part. Receiving updates stock and cost.
 - **Parts4Cells reorder list:** low-stock items with suggested quantities and a "Find on Parts4Cells" link each, a downloadable order list, and one click to turn them into a purchase order. It links to Parts4Cells' search; it doesn't place orders or check live prices or stock. The links carry a fixed tag (`utm_source=openrepairpos&utm_medium=referral&utm_campaign=app_parts_links`) so Parts4Cells can count visits from the app; the tag is the same for every shop and identifies no one (owner decision 2026-11-04). The app's Referrer-Policy is same-origin, so the shop's address isn't sent either.
 
 ### Appointments
 - Two-week planner. Book, mark done, cancel. Bookings can also come from an AI assistant.
+- **Amelia sync (included script, `scripts/amelia-sync.js`):** reads the shop's Amelia booking notification emails from Gmail and creates the matching appointment in the POS (`POST /appointments`, source `amelia`). One-way only (website → POS); it skips duplicates and only syncs approved bookings. Needs a POS API key in `POS_API_KEY`; run it on a schedule (e.g. every 30 minutes) — it does not run inside the app.
 
 ### Reports
 - Revenue, gross profit, tax collected, cost of goods, outstanding balances, deposits held, inventory value.
@@ -147,7 +151,7 @@ OpenRepairPOS includes an MCP server, the standard way AI assistants connect to 
 - Reviewed before release for business-logic, security and usability bugs, plus a final independent launch review (2026-11-03). All confirmed issues were fixed and are covered by automated tests.
 
 ### Runs on
-Any modern browser on a PC, Mac, tablet or phone. There's no app to install. The layout works down to phone width. The app is in English.
+Any modern browser on a PC, Mac, tablet or phone. There's no app to install. The layout works down to phone width. The staff interface is in English; everything the customer sees — invoices, 80 mm receipts, repair receipts, ticket labels and the public tracking page — is in French (Québec French).
 
 ---
 
@@ -156,7 +160,7 @@ Any modern browser on a PC, Mac, tablet or phone. There's no app to install. The
 Don't claim these as available. Public wording: **"We're working on it."** Never give dates.
 - Loyalty points and gift cards.
 - Online booking widget or repair-quote widget for the shop's website.
-- Self check-in kiosk or a separate customer-facing display (signatures are collected on the shop's own screen).
+- Self check-in kiosk or a separate customer-facing display.
 - Device buyback / trade-in.
 - Multiple locations, stock transfers, franchise tools.
 - QuickBooks / Xero sync, Shopify / WooCommerce sync.

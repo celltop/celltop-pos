@@ -338,4 +338,7 @@ test('80mm thermal receipt renders the invoice with both taxes', () => {
   assert.match(js, /printHTML\(receipt80\(i\), 'receipt80'\)/);
   const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.css'), 'utf8');
   assert.match(css, /#print-area\.receipt80\s*\{\s*width:\s*80mm/);
+  // Thermal printers render small monospace poorly: the receipt body must
+  // print at 14px, not the 11px that came out tiny and unreadable.
+  assert.match(css, /#print-area\.receipt80\s*\{[^}]*font-size:\s*14px/);
 });

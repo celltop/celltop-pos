@@ -128,6 +128,51 @@ const MIGRATIONS = [
   INSERT INTO settings (key, value) SELECT 'tax2_name', '""' WHERE EXISTS (SELECT 1 FROM settings WHERE key='tax_rate') AND NOT EXISTS (SELECT 1 FROM settings WHERE key='tax2_name');
   INSERT INTO settings (key, value) SELECT 'tax2_rate', '0' WHERE EXISTS (SELECT 1 FROM settings WHERE key='tax_rate') AND NOT EXISTS (SELECT 1 FROM settings WHERE key='tax2_rate');
   `,
+  // Tax-inclusive sales: the flag on the invoice records that its line
+  // prices already included the taxes, so a saved invoice reprints with
+  // the "taxes incluses" note. Old invoices default to 0 (tax-exclusive).
+  `
+  ALTER TABLE invoices ADD COLUMN tax_inclusive INTEGER NOT NULL DEFAULT 0;
+  `,
+  // Tax-inclusive sales per line: each invoice line records whether its
+  // own price already included the taxes, so a mixed invoice (some lines
+  // taxes incluses, some not) reprints correctly. Old lines default to 0
+  // (tax-exclusive); the invoice-level flag above still drives the note
+  // for invoices saved before per-line flags existed.
+  `
+  ALTER TABLE invoice_lines ADD COLUMN tax_inclusive INTEGER NOT NULL DEFAULT 0;
+  `,
+  // Same per-line flag on repair lines: a part or labor line on a ticket
+  // can already include the taxes, and the repair invoice then extracts
+  // them for that line only. Old lines default to 0 (tax-exclusive).
+  `
+  ALTER TABLE ticket_items ADD COLUMN tax_inclusive INTEGER NOT NULL DEFAULT 0;
+  `,
+  // Subcategory inside a category (e.g. Tempered Glass → Apple, Samsung):
+  // free text on the item, like `category`; the POS derives its
+  // subcategory buttons from it. Old items default to '' (no subcategory).
+  `
+  ALTER TABLE items ADD COLUMN subcategory TEXT DEFAULT '';
+  `,
+  // Model inside a subcategory (e.g. Cases → Apple → iPhone 12, iPhone 15):
+  // free text on the item, like `category` and `subcategory`; the POS
+  // derives its model buttons from it. Old items default to '' (no model).
+  `
+  ALTER TABLE items ADD COLUMN model TEXT DEFAULT '';
+  `,
+  // Unique devices (phones, laptops — one unit, one serial): brand and
+  // condition fields on the item, the serial itself lives in `serials`
+  // (one row per device, status in_stock → sold). No UNIQUE index on
+  // serials.serial: older shops may already hold duplicate serials, and
+  // a failing index would block the whole migration — uniqueness is
+  // enforced in code (saveItem / addSerials) instead.
+  `
+  ALTER TABLE items ADD COLUMN brand TEXT DEFAULT '';
+  ALTER TABLE items ADD COLUMN battery_pct INTEGER;
+  ALTER TABLE items ADD COLUMN grade TEXT DEFAULT '';
+  ALTER TABLE items ADD COLUMN color TEXT DEFAULT '';
+  ALTER TABLE items ADD COLUMN storage TEXT DEFAULT '';
+  `,
 ];
 
 function migrate() {

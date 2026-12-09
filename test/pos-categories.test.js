@@ -1,0 +1,117 @@
+'use strict';
+// POS category buttons (BATCH-LIST §10): the categories are derived from the
+// items' existing free-text `category` field — no category table or setting.
+// The filtering logic lives inside pagePOS in public/app.js, so these tests
+// pull the two pure helpers out of it and run them directly (same approach
+// as the 80 mm receipt test in app.test.js), plus static checks that the
+// button row is wired up. They fail if the helpers or the buttons are missing.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const js = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
+
+// Extract a top-level `function name(...) { ... }` by brace counting.
+function extractFunction(src, name) {
+  const start = src.indexOf('function ' + name + '(');
+  assert.notEqual(start, -1, name + ' missing from public/app.js');
+  let depth = 0; let end = -1;
+  for (let k = start; k < src.length; k++) {
+    if (src[k] === '{') depth++;
+    if (src[k] === '}') { depth--; if (depth === 0) { end = k + 1; break; } }
+  }
+  assert.notEqual(end, -1, 'could not find the end of ' + name);
+  return src.slice(start, end);
+}
+
+// Extract `const name = ...;` — a single statement ending at its semicolon.
+function extractStatement(src, name) {
+  const marker = 'const ' + name + ' = ';
+  const start = src.indexOf(marker);
+  assert.notEqual(start, -1, name + ' missing from pagePOS in public/app.js');
+  const end = src.indexOf(';', start);
+  assert.notEqual(end, -1, 'could not find the end of ' + name);
+  return src.slice(start, end + 1);
+}
+
+// Extract `const name = (...) => { ... };` — a block-bodied arrow function.
+function extractBlockArrow(src, name) {
+  const marker = 'const ' + name + ' = ';
+  const start = src.indexOf(marker);
+  assert.notEqual(start, -1, name + ' missing from pagePOS in public/app.js');
+  const open = src.indexOf('{', start);
+  assert.notEqual(open, -1, 'could not find the body of ' + name);
+  let depth = 0; let end = -1;
+  for (let k = open; k < src.length; k++) {
+    if (src[k] === '{') depth++;
+    if (src[k] === '}') { depth--; if (depth === 0) { end = k + 1; break; } }
+  }
+  assert.notEqual(end, -1, 'could not find the end of ' + name);
+  return src.slice(start, end + 1); // trailing ';'
+}
+
+const posJs = extractFunction(js, 'pagePOS');
+const { posCategories, filterPosItems } = new Function(
+  extractStatement(posJs, 'posCategories') + '\n' + extractBlockArrow(posJs, 'filterPosItems') + '\nreturn { posCategories, filterPosItems };',
+)();
+
+const items = [
+  { name: 'USB-C Cable', sku: 'CAB-1', barcode: '', category: 'Cables', price: 10 },
+  { name: 'Lightning Cable', sku: 'CAB-2', barcode: '', category: 'Cables', price: 12 },
+  { name: 'Tempered Glass iPhone 13', sku: 'TG-13', barcode: '', category: 'Tempered Glass', price: 15 },
+  { name: 'iPhone 13 Case', sku: 'CASE-13', barcode: '', category: 'Cases', price: 20 },
+  { name: 'Screen iPhone 13', sku: 'SCR-13', barcode: '', category: '  Téléphone  ', price: 120 },
+  { name: 'Loose screw', sku: '', barcode: '', category: '', price: 1 },
+  { name: 'Mystery part', sku: '', barcode: '', category: '   ', price: 2 },
+];
+
+test('posCategories: unique, sorted, no empty category', () => {
+  assert.deepEqual(posCategories(items), ['Cables', 'Cases', 'Téléphone', 'Tempered Glass']); // localeCompare: « Téléphone » (Té…) trie avant « Tempered » (Te…)
+  assert.deepEqual(posCategories([]), []);
+  // A single category still yields one button (the row is always rendered).
+  assert.deepEqual(posCategories([{ category: 'Cables' }]), ['Cables']);
+  // Missing category field behaves like an empty one.
+  assert.deepEqual(posCategories([{ name: 'x' }, { category: 'Cables' }]), ['Cables']);
+});
+
+test('filterPosItems: "All" shows everything, category narrows it', () => {
+  assert.deepEqual(filterPosItems(items, '', '').map((i) => i.name), items.map((i) => i.name));
+  assert.deepEqual(filterPosItems(items, '', 'Cables').map((i) => i.name), ['USB-C Cable', 'Lightning Cable']);
+  assert.deepEqual(filterPosItems(items, '', 'Cases').map((i) => i.name), ['iPhone 13 Case']);
+});
+
+test('filterPosItems: category combines with the text search', () => {
+  assert.deepEqual(filterPosItems(items, 'iphone', 'Cables').map((i) => i.name), []);
+  assert.deepEqual(filterPosItems(items, 'iphone', 'Cases').map((i) => i.name), ['iPhone 13 Case']);
+  assert.deepEqual(filterPosItems(items, 'cable', 'Cables').map((i) => i.name), ['USB-C Cable', 'Lightning Cable']);
+  // Text search alone is unchanged: it still matches name, sku and category.
+  assert.deepEqual(filterPosItems(items, 'cables', '').map((i) => i.name), ['USB-C Cable', 'Lightning Cable']);
+  assert.deepEqual(filterPosItems(items, 'CAB-2', '').map((i) => i.name), ['Lightning Cable']);
+});
+
+test('filterPosItems: items without a category only match "All"', () => {
+  assert.deepEqual(filterPosItems(items, '', 'Cables').map((i) => i.name).includes('Loose screw'), false);
+  assert.deepEqual(filterPosItems(items, '', 'Tempered Glass').map((i) => i.name).includes('Mystery part'), false);
+  assert.ok(filterPosItems(items, '', '').some((i) => i.name === 'Loose screw'));
+  assert.ok(filterPosItems(items, '', '').some((i) => i.name === 'Mystery part'));
+  // …but a text search still finds them when "All" is active.
+  assert.deepEqual(filterPosItems(items, 'screw', '').map((i) => i.name), ['Loose screw']);
+});
+
+test('pagePOS renders the category button row above the tiles', () => {
+  // Row sits between the search input and the tiles, built from "All" plus
+  // every derived category — unconditionally, even with a single category.
+  assert.match(posJs, /id="cats"/);
+  assert.match(posJs, /\['', \.\.\.categories\]\.map\(\(c\) => `<button class="btn\$\{c === activeCategory \? ' primary' : ''\}" data-cat=/);
+  assert.match(posJs, />\$\{c \? esc\(c\) : 'All'\}<\/button>/);
+  // Clicking a button selects its category, resets the subcategory (and
+  // the model, via drawSubcats), marks it active and re-renders the rows
+  // and the tiles.
+  assert.match(posJs, /activeCategory = b\.dataset\.cat; activeSubcategory = ''; drawCats\(\); drawSubcats\(\); tiles\(\);/);
+  assert.match(posJs, /classList\.toggle\('primary', b\.dataset\.cat === activeCategory\)/);
+  // The tile list goes through the combined filter, not the old search-only one.
+  assert.match(posJs, /filterPosItems\(items, \$\('#q'\)\.value, activeCategory, activeSubcategory, activeModel\)/);
+  // "All" is active by default.
+  assert.match(posJs, /let activeCategory = '';/);
+});
