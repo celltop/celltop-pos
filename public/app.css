@@ -112,6 +112,18 @@ tr.overdue td:first-child { box-shadow: inset 3px 0 var(--danger); }
 .tile b { display: block; font-size: 13px; }
 .totals td { border: 0; padding: 4px 10px; }
 .totals .grand td { font-size: 18px; font-weight: 700; border-top: 1px solid var(--line); padding-top: 8px; }
+/* POS cart: one article = description on its own line, then price / qty /
+   tax-inclusive on a second line, each labelled (Prix, Qty, Tx in) so a new
+   employee can tell the boxes apart. The Tx in box is big on purpose: the
+   old tiny checkbox was barely visible. */
+.cart-line { padding: 10px 0; border-bottom: 1px solid var(--line); }
+.cart-line:last-child { border-bottom: 0; }
+.cart-line .fld { display: flex; flex-direction: column; gap: 2px; margin: 0; }
+.cart-line .fld span { font-size: 12px; font-weight: 600; color: var(--muted); }
+.cart-line .fld input { width: 96px; }
+.cart-line .fld input[data-q] { width: 70px; }
+.cart-line .txin { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 500; color: var(--ink); margin: 0; }
+.cart-line .txin input[type=checkbox] { width: 22px; height: 22px; }
 .modal { position: fixed; inset: 0; background: rgba(10, 15, 12, .45); display: grid; place-items: center; z-index: 50; padding: 16px; }
 .modal .card { width: min(560px, 100%); max-height: 90vh; overflow: auto; }
 .modal .card.wide { width: min(820px, 100%); }

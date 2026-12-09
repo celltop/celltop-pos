@@ -69,7 +69,7 @@ test('POS cart row has an editable description field bound to the cart line', ()
   assert.ok(pos.includes('type="text"'), 'description input must be a text field');
   assert.ok(pos.includes('cart[x.dataset.d].description = x.value'), 'description edits must write back to the cart line');
   // The description travels with the sale: the cart lines are posted as-is.
-  assert.ok(pos.includes("POST('/invoices', { customer_id: customer?.id || null, lines, discount,"), 'cart lines must be posted with the invoice');
+  assert.ok(pos.includes("POST('/invoices', { customer_id: customer?.id || null, lines, payments:"), 'cart lines must be posted with the invoice');
 });
 
 test('tracking page has no Powered by OpenRepairPOS; staff footer untouched', () => {

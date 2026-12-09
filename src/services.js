@@ -234,7 +234,7 @@ function saveCustomer(data, id = null) {
 // ---------------------------------------------------------------- inventory
 function searchItems({ q = '', kind = '', low = false, limit = 200 } = {}) {
   const like = `%${q.trim()}%`;
-  return all(
+  const rows = all(
     `SELECT * FROM items WHERE active = 1
        AND (? = '' OR name LIKE ? OR sku LIKE ? OR barcode = ? OR category LIKE ? OR supplier_sku LIKE ?
             OR brand LIKE ? OR model LIKE ? OR color LIKE ? OR storage LIKE ?
@@ -244,6 +244,17 @@ function searchItems({ q = '', kind = '', low = false, limit = 200 } = {}) {
      ORDER BY name LIMIT ?`,
     q.trim(), like, like, q.trim(), like, like, like, like, like, like, like, kind, kind, low ? 1 : 0, lim(limit, 200),
   );
+  // Serials ride with the list so the till can find a device by IMEI:
+  // scanning types the serial into the search box, and the lookup runs
+  // against this list — exactly like a barcode today. Devices are few,
+  // so one extra query for the whole list is cheap.
+  if (rows.length) {
+    const byId = {};
+    all(`SELECT item_id, serial FROM serials WHERE item_id IN (${rows.map(() => '?').join(',')})`, ...rows.map((r) => r.id))
+      .forEach((s) => (byId[s.item_id] = byId[s.item_id] || []).push(s.serial));
+    rows.forEach((r) => { if (byId[r.id]) r.serials = byId[r.id]; });
+  }
+  return rows;
 }
 function getItem(id) {
   const i = get('SELECT * FROM items WHERE id = ?', id);

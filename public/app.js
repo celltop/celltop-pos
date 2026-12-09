@@ -597,7 +597,7 @@ async function pagePrices(el) {
 
 // ------------------------------------------------------------------ point of sale
 async function pagePOS(el) {
-  const cart = []; let customer = null; let discount = 0;
+  const cart = []; let customer = null;
   const items = await GET('/items');
   // Categories come only from the items' existing free-text `category`
   // field — no category table or setting: unique non-empty values, sorted.
@@ -615,14 +615,14 @@ async function pagePOS(el) {
   // matches "All" at that level.
   const filterPosItems = (list, query, category, subcategory, model) => {
     const q = (query || '').toLowerCase();
-    return list.filter((i) => (!category || (i.category || '').trim() === category) && (!subcategory || (i.subcategory || '').trim() === subcategory) && (!model || (i.model || '').trim() === model) && (!q || `${i.name} ${i.sku} ${i.barcode} ${i.category}`.toLowerCase().includes(q)));
+    return list.filter((i) => (!category || (i.category || '').trim() === category) && (!subcategory || (i.subcategory || '').trim() === subcategory) && (!model || (i.model || '').trim() === model) && (!q || `${i.name} ${i.sku} ${i.barcode} ${i.category} ${(i.serials || []).join(' ')}`.toLowerCase().includes(q)));
   };
   let activeCategory = '';
   let activeSubcategory = '';
   let activeModel = '';
   const categories = posCategories(items);
   el.innerHTML = pageTop('Point of sale') + `<div class="pos"><div class="card">
-      <input id="q" placeholder="Scan barcode or search products…" autofocus><div class="row" id="cats" style="margin-top:10px;flex-wrap:wrap">${['', ...categories].map((c) => `<button class="btn${c === activeCategory ? ' primary' : ''}" data-cat="${esc(c)}">${c ? esc(c) : 'All'}</button>`).join('')}</div><div class="row" id="subcats" style="margin-top:8px;flex-wrap:wrap"></div><div class="row" id="models" style="margin-top:8px;flex-wrap:wrap"></div><div class="tiles" id="tiles" style="margin-top:10px"></div></div>
+      <input id="q" placeholder="Scan barcode / IMEI or search products…" autofocus><div class="row" id="cats" style="margin-top:10px;flex-wrap:wrap">${['', ...categories].map((c) => `<button class="btn${c === activeCategory ? ' primary' : ''}" data-cat="${esc(c)}">${c ? esc(c) : 'All'}</button>`).join('')}</div><div class="row" id="subcats" style="margin-top:8px;flex-wrap:wrap"></div><div class="row" id="models" style="margin-top:8px;flex-wrap:wrap"></div><div class="tiles" id="tiles" style="margin-top:10px"></div></div>
     <div class="card"><h2>Sale</h2><div id="cust"></div><div class="hr"></div><div id="cart"></div></div></div>`;
   const tiles = () => {
     const list = filterPosItems(items, $('#q').value, activeCategory, activeSubcategory, activeModel).slice(0, 60);
@@ -654,24 +654,21 @@ async function pagePOS(el) {
   const totals = () => {
     const gross = cart.reduce((a, l) => a + l.qty * l.unit_price, 0);
     const taxBaseGross = cart.reduce((a, l) => a + (l.taxable ? l.qty * l.unit_price : 0), 0);
-    const disc = Math.min(discount, gross);
     const r2 = (n) => Math.round(n * 100) / 100;
     const taxesOn = (base) => taxList().map((t) => ({ ...t, amount: r2(base * (t.rate / 100)) })).filter((t) => t.amount > 0);
     if (!cart.some((l) => l.tax_inclusive)) {
       const sub = gross;
-      const taxable = Math.max(0, taxBaseGross - (sub ? disc * taxBaseGross / sub : 0));
-      const taxes = taxesOn(taxable);
+      const taxes = taxesOn(taxBaseGross);
       const tax = r2(taxes.reduce((a, t) => a + t.amount, 0));
-      return { sub, disc, taxes, tax, total: r2(sub - disc + tax), anyIncl: false };
+      return { sub, taxes, tax, total: r2(sub + tax), anyIncl: false };
     }
-    // At least one line is taxes incluses: the discount is shared pro-rata
-    // by gross, each inclusive line extracts its own pre-tax base
-    // (price ÷ (1 + sum of active rates)); exclusive lines pay net + tax.
+    // At least one line is taxes incluses: each inclusive line extracts its
+    // own pre-tax base (price ÷ (1 + sum of active rates)); exclusive lines
+    // pay net + tax.
     const rateSum = taxList().reduce((a, t) => a + t.rate / 100, 0);
     let sub = 0; let taxableBase = 0; let exclusiveBase = 0; let netSum = 0;
     for (const l of cart) {
-      const g = l.qty * l.unit_price;
-      const net = g - (gross ? disc * g / gross : 0);
+      const net = l.qty * l.unit_price;
       netSum += net;
       if (l.taxable && l.tax_inclusive) {
         const base = r2(net / (1 + rateSum));
@@ -685,18 +682,22 @@ async function pagePOS(el) {
     const taxes = taxesOn(r2(taxableBase));
     const tax = r2(taxes.reduce((a, t) => a + t.amount, 0));
     const exclTax = r2(taxList().reduce((a, t) => a + r2(exclusiveBase * (t.rate / 100)), 0));
-    return { sub, disc, taxes, tax, total: r2(netSum + exclTax), anyIncl: true };
+    return { sub, taxes, tax, total: r2(netSum + exclTax), anyIncl: true };
   };
   const drawTotals = () => {
     const t = totals();
     const box = $('#tot'); if (!box) return;
-    box.innerHTML = `<tr><td>Subtotal</td><td class="right">${money(t.sub)}</td></tr>${t.anyIncl ? '<tr><td colspan="2" class="muted small">Prix taxes incluses</td></tr>' : ''}<tr><td>Discount</td><td class="right">−${money(t.disc)}</td></tr>${t.taxes.map((x) => `<tr><td>${esc(x.name)} (${esc(x.rate)}%)</td><td class="right">${money(x.amount)}</td></tr>`).join('')}<tr class="grand"><td>Total</td><td class="right">${money(t.total)}</td></tr>`;
+    box.innerHTML = `<tr><td>Subtotal</td><td class="right">${money(t.sub)}</td></tr>${t.anyIncl ? '<tr><td colspan="2" class="muted small">Prix taxes incluses</td></tr>' : ''}${t.taxes.map((x) => `<tr><td>${esc(x.name)} (${esc(x.rate)}%)</td><td class="right">${money(x.amount)}</td></tr>`).join('')}<tr class="grand"><td>Total</td><td class="right">${money(t.total)}</td></tr>`;
   };
   // Inputs update the cart and totals on every keystroke without rebuilding the buttons,
   // so a click on Cash/Card right after typing is never lost.
   const draw = () => {
-    $('#cart').innerHTML = cart.length ? `<table>${cart.map((l, i) => `<tr><td><input type="text" value="${esc(l.description)}" data-d="${i}" aria-label="Description" style="width:220px"></td><td style="width:70px"><input type="number" min="1" step="1" value="${esc(l.qty)}" data-q="${i}" aria-label="Quantity"${l.kind === 'device' ? ' disabled' : ''}></td><td style="width:96px"><input type="number" min="0" step="0.01" value="${esc(l.unit_price)}" data-p="${i}" aria-label="Price"></td><td style="white-space:nowrap"><label title="Prix taxes incluses"><input type="checkbox" data-t="${i}" ${l.tax_inclusive ? 'checked' : ''}> TTC</label></td><td><button class="btn sm danger" data-x="${i}" aria-label="Remove">✕</button></td></tr>`).join('')}</table>
-      <div class="row" style="margin-top:8px"><label for="disc" style="margin:0">Discount</label><input type="number" min="0" step="0.01" id="disc" value="${discount || ''}" style="width:110px"></div>
+    // One cart line = two lines: the description on its own line (with the
+    // remove button at its end), then price, quantity and the tax-inclusive
+    // box on a second line, each labelled (Prix, Qty, Tx in) so a new
+    // employee can tell the boxes apart. There is no discount box: to give
+    // a lower price, edit the price on the line.
+    $('#cart').innerHTML = cart.length ? `${cart.map((l, i) => `<div class="cart-line"><div class="row"><input type="text" class="grow" value="${esc(l.description)}" data-d="${i}" aria-label="Description"><button class="btn sm danger" data-x="${i}" aria-label="Remove">✕</button></div><div class="row" style="margin-top:6px"><label class="fld"><span>Prix</span><input type="number" min="0" step="0.01" value="${esc(l.unit_price)}" data-p="${i}" aria-label="Price"></label><label class="fld"><span>Qty</span><input type="number" min="1" step="1" value="${esc(l.qty)}" data-q="${i}" aria-label="Quantity"${l.kind === 'device' ? ' disabled' : ''}></label><label class="txin" title="Prix taxes incluses"><input type="checkbox" data-t="${i}" ${l.tax_inclusive ? 'checked' : ''}> Tx in</label></div></div>`).join('')}
       <table class="totals" id="tot" style="margin-top:8px"></table>
       <div class="row" style="margin-top:10px">${['cash', 'card', 'transfer'].map((mth) => `<button class="btn primary" data-pay="${mth}">${mth[0].toUpperCase() + mth.slice(1)}</button>`).join('')}<button class="btn" data-pay="">Save unpaid</button><button class="btn danger" id="clear">Clear</button></div>`
       : '<div class="muted">Cart is empty. Tap a product or scan a barcode.</div>';
@@ -708,9 +709,8 @@ async function pagePOS(el) {
     // sale and the server stores it on the invoice line.
     $$('[data-d]', el).forEach((x) => (x.oninput = () => { cart[x.dataset.d].description = x.value; }));
     $$('[data-x]', el).forEach((x) => (x.onclick = () => { cart.splice(Number(x.dataset.x), 1); draw(); }));
-    if ($('#disc')) $('#disc').oninput = (e) => { discount = Math.max(0, Number(e.target.value) || 0); drawTotals(); };
     $$('[data-t]', el).forEach((x) => (x.onchange = () => { cart[x.dataset.t].tax_inclusive = x.checked; drawTotals(); }));
-    if ($('#clear')) $('#clear').onclick = () => { cart.length = 0; discount = 0; draw(); };
+    if ($('#clear')) $('#clear').onclick = () => { cart.length = 0; draw(); };
     $$('[data-pay]', el).forEach((b) => (b.onclick = act(async () => {
       const lines = cart.filter((l) => l.qty > 0);
       if (!lines.length) throw new Error('Cart is empty');
@@ -718,7 +718,10 @@ async function pagePOS(el) {
       const total = totals().total;
       if (method === 'cash') { const given = prompt(`Total ${money(total)} — cash received?`, total.toFixed(2)); if (given === null) return; if (Number(given) < total) throw new Error('Cash received is less than the total — use "Save unpaid" and take a partial payment on the invoice.'); const ch = Number(given) - total; if (ch > 0.004) alert(`Change due: ${money(ch)}`); }
       if (method === 'card') { const ref = prompt('Card reference / last 4 (optional)'); if (ref === null) return; reference = ref; }
-      const inv = await POST('/invoices', { customer_id: customer?.id || null, lines, discount, payments: method ? [{ method, reference }] : [] });
+      // No discount is sent with the sale: the till has no discount box
+      // (createInvoice defaults discount to 0), so a lower price is given
+      // by editing the price on the line instead.
+      const inv = await POST('/invoices', { customer_id: customer?.id || null, lines, payments: method ? [{ method, reference }] : [] });
       toast('Sale ' + inv.number + ' saved'); location.hash = '#/invoices/' + inv.id;
     })));
   };
@@ -753,7 +756,7 @@ async function pagePOS(el) {
   };
   $$('[data-cat]', el).forEach((b) => (b.onclick = () => { activeCategory = b.dataset.cat; activeSubcategory = ''; drawCats(); drawSubcats(); tiles(); }));
   $('#q').oninput = tiles;
-  $('#q').onkeydown = (e) => { if (e.key === 'Enter') { const code = e.target.value.trim(); const hit = items.find((i) => i.barcode === code || i.sku === code); if (hit) { add(hit); e.target.value = ''; tiles(); } } };
+  $('#q').onkeydown = (e) => { if (e.key === 'Enter') { const code = e.target.value.trim(); const hit = items.find((i) => i.barcode === code || i.sku === code || (i.serials || []).includes(code)); if (hit) { add(hit); e.target.value = ''; tiles(); } } };
   showCust(null); drawSubcats(); tiles(); draw();
 }
 
