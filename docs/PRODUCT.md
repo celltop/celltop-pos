@@ -76,8 +76,9 @@ A Cloudflare install is a copy in the shop's GitHub account. It does **not** upd
 - Automatic email and/or SMS when a ticket reaches chosen statuses. Default: Waiting for approval, Waiting for parts, Ready for pickup. Email needs Resend or SMTP; SMS needs Twilio. Either can also go to a webhook.
 
 ### Point of sale and invoices
-- Product tiles, search and barcode scanning (any USB/Bluetooth scanner that types).
-- Edit quantity and price, discount, two configurable sales taxes (name + rate each, both on the pre-tax subtotal, with per-item taxable/non-taxable). Each tax shows as its own line on the invoice; set a rate to 0 to disable that tax.
+- Product tiles, search and barcode scanning (any USB/Bluetooth scanner that types). Category buttons above the tiles filter by the items' category (from the item's Category field); "All" shows everything.
+- Edit quantity and price, discount, two configurable sales taxes (name + rate each, both on the pre-tax subtotal, with per-item taxable/non-taxable). Each tax shows as its own line on the invoice; set a rate to 0 to disable that tax. The shop's tax registration numbers (Settings → Store) print on the invoice and the 80 mm receipt when filled in.
+- **Tax-inclusive sales:** tick "Prix taxes incluses" in the POS when the prices entered already include the taxes. The invoice then works out the pre-tax subtotal (price ÷ (1 + sum of the tax rates)) and shows each tax separately, with a "Prix taxes incluses" note; the total stays the price the customer pays. The invoice remembers the choice, so a reprint shows the same note.
 - Payment methods: cash (with change calculation), card, bank transfer, store credit, other.
 - **Card payments by design:** cards run on the shop's own terminal, so the shop keeps its processor and rates, and card numbers never enter OpenRepairPOS (no card data to protect, no processor lock-in). The payment is then recorded here. Public wording: present this as a benefit, not as a missing feature (owner decision 2026-11-04).
 - Partial payments and unpaid invoices. One-click invoice from a ticket.
@@ -98,6 +99,7 @@ A Cloudflare install is a copy in the shop's GitHub account. It does **not** upd
 
 ### Appointments
 - Two-week planner. Book, mark done, cancel. Bookings can also come from an AI assistant.
+- **Amelia sync (included script, `scripts/amelia-sync.js`):** reads the shop's Amelia booking notification emails from Gmail and creates the matching appointment in the POS (`POST /appointments`, source `amelia`). One-way only (website → POS); it skips duplicates and only syncs approved bookings. Needs a POS API key in `POS_API_KEY`; run it on a schedule (e.g. every 30 minutes) — it does not run inside the app.
 
 ### Reports
 - Revenue, gross profit, tax collected, cost of goods, outstanding balances, deposits held, inventory value.
@@ -147,7 +149,7 @@ OpenRepairPOS includes an MCP server, the standard way AI assistants connect to 
 - Reviewed before release for business-logic, security and usability bugs, plus a final independent launch review (2026-11-03). All confirmed issues were fixed and are covered by automated tests.
 
 ### Runs on
-Any modern browser on a PC, Mac, tablet or phone. There's no app to install. The layout works down to phone width. The app is in English.
+Any modern browser on a PC, Mac, tablet or phone. There's no app to install. The layout works down to phone width. The staff interface is in English; everything the customer sees — invoices, 80 mm receipts, repair receipts, ticket labels and the public tracking page — is in French (Québec French).
 
 ---
 

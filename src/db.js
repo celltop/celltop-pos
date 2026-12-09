@@ -128,6 +128,12 @@ const MIGRATIONS = [
   INSERT INTO settings (key, value) SELECT 'tax2_name', '""' WHERE EXISTS (SELECT 1 FROM settings WHERE key='tax_rate') AND NOT EXISTS (SELECT 1 FROM settings WHERE key='tax2_name');
   INSERT INTO settings (key, value) SELECT 'tax2_rate', '0' WHERE EXISTS (SELECT 1 FROM settings WHERE key='tax_rate') AND NOT EXISTS (SELECT 1 FROM settings WHERE key='tax2_rate');
   `,
+  // Tax-inclusive sales: the flag on the invoice records that its line
+  // prices already included the taxes, so a saved invoice reprints with
+  // the "taxes incluses" note. Old invoices default to 0 (tax-exclusive).
+  `
+  ALTER TABLE invoices ADD COLUMN tax_inclusive INTEGER NOT NULL DEFAULT 0;
+  `,
 ];
 
 function migrate() {

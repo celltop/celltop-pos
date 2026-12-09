@@ -131,20 +131,20 @@ tr.overdue td:first-child { box-shadow: inset 3px 0 var(--danger); }
   #print-area, #print-area * { visibility: visible; }
   #print-area { display: block; position: absolute; inset: 0; padding: 0; color: #000; background: #fff; font-size: 12px; }
   #print-area.label { width: 62mm; }
-  #print-area.receipt80 { width: 80mm; font-size: 11px; }
+  #print-area.receipt80 { width: 80mm; font-size: 14px; line-height: 1.4; }
 }
 .doc { max-width: 720px; margin: 0 auto; }
 /* 80 mm thermal receipt: narrow, stacked, monospace — same pattern as the label. */
 .receipt80 { font-family: monospace; }
 .receipt80 .r80-head { text-align: center; margin-bottom: 8px; }
-.receipt80 .r80-shop { font-size: 15px; font-weight: 700; }
-.receipt80 .r80-title { font-size: 14px; font-weight: 700; text-align: center; margin: 8px 0 2px; }
+.receipt80 .r80-shop { font-size: 17px; font-weight: 700; }
+.receipt80 .r80-title { font-size: 16px; font-weight: 700; text-align: center; margin: 8px 0 2px; }
 .receipt80 .r80-sep { border-top: 1px dashed #000; margin: 8px 0; }
 .receipt80 .r80-row { display: flex; justify-content: space-between; }
 .receipt80 .r80-line { margin: 4px 0; }
-.receipt80 .r80-grand { font-size: 14px; font-weight: 700; margin-top: 4px; }
-.receipt80 .r80-note { font-size: 10px; margin-top: 4px; }
-.receipt80 .r80-terms { font-size: 10px; margin-top: 8px; }
+.receipt80 .r80-grand { font-size: 16px; font-weight: 700; margin-top: 4px; }
+.receipt80 .r80-note { font-size: 12px; margin-top: 4px; }
+.receipt80 .r80-terms { font-size: 12px; margin-top: 8px; }
 .doc table td, .doc table th { border-bottom: 1px solid #ccc; color: #000; }
 .doc .head { display: flex; justify-content: space-between; margin-bottom: 18px; }
 

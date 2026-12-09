@@ -88,8 +88,10 @@ const DEFAULT_SETTINGS = {
   tax_rate: 8.25, // legacy single rate: only used when both tax1_rate and tax2_rate are 0
   tax1_name: 'TPS',
   tax1_rate: 5,
+  tax1_number: '', // TPS registration number, shown on invoices/receipts when set
   tax2_name: 'TVQ',
   tax2_rate: 9.975,
+  tax2_number: '', // TVQ registration number, shown on invoices/receipts when set
   ticket_prefix: 'T-',
   invoice_prefix: 'INV-',
   po_prefix: 'PO-',
@@ -156,7 +158,7 @@ function updateSettings(patch) {
     if (bad.length) patch[k] = cur[k].filter((x) => statuses.includes(x));
   }
   for (const k of ['tax_rate', 'tax1_rate', 'tax2_rate', 'default_warranty_days', 'diagnostic_fee']) if (k in patch) { patch[k] = num(patch[k]); if (patch[k] < 0) throw new AppError(`${k} cannot be negative`); }
-  for (const k of ['tax1_name', 'tax2_name']) if (k in patch) { patch[k] = String(patch[k] ?? '').trim().slice(0, 40); }
+  for (const k of ['tax1_name', 'tax2_name', 'tax1_number', 'tax2_number']) if (k in patch) { patch[k] = String(patch[k] ?? '').trim().slice(0, 40); }
   if ('timezone' in patch) { try { new Intl.DateTimeFormat('en-US', { timeZone: patch.timezone }); } catch { throw new AppError('Unknown time zone'); } }
   if ('currency' in patch) { patch.currency = String(patch.currency).trim().toUpperCase(); if (!/^[A-Z]{3}$/.test(patch.currency)) throw new AppError('Currency must be a 3-letter code like USD'); }
   if ('public_url' in patch && patch.public_url && !/^https?:\/\/[^\s"'<>]+$/i.test(patch.public_url)) throw new AppError('Public URL must start with https://');
@@ -593,16 +595,37 @@ function publicTicket(code) {
 
 // ---------------------------------------------------------------- invoices / POS
 // Each tax applies to the same taxable base, rounded to the cent separately.
-function calcTotals(lines, discount, taxes) {
-  const subtotal = money(lines.reduce((a, l) => a + l.qty * l.unit_price, 0));
-  const taxableBase = lines.reduce((a, l) => a + (l.taxable ? l.qty * l.unit_price : 0), 0);
-  const d = Math.min(Math.max(0, money(discount)), subtotal);
+// With opts.tax_inclusive the line prices already include the taxes: the base
+// is extracted (price ÷ (1 + sum of active rates)) and the discount applies
+// to the tax-inclusive amount before extraction. Non-taxable lines keep their
+// price as-is; the total stays the tax-inclusive amount the customer pays.
+function calcTotals(lines, discount, taxes, opts = {}) {
+  const list = Array.isArray(taxes) ? taxes : [];
+  const gross = money(lines.reduce((a, l) => a + l.qty * l.unit_price, 0));
+  const grossTaxable = lines.reduce((a, l) => a + (l.taxable ? l.qty * l.unit_price : 0), 0);
+  const d = Math.min(Math.max(0, money(discount)), gross);
+  const breakdownFor = (taxable) => list.map((t) => ({ name: t.name, rate: t.rate, amount: money(taxable * (t.rate / 100)) })).filter((t) => t.amount > 0);
+  if (opts.tax_inclusive) {
+    const rateSum = list.reduce((a, t) => a + (Number(t.rate) || 0) / 100, 0);
+    const afterDisc = money(gross - d);
+    // The discount is shared pro-rata between taxable and non-taxable lines,
+    // like the tax-exclusive path below.
+    const nonTaxable = gross - grossTaxable;
+    const nonTaxableAfter = nonTaxable - (gross ? d * (nonTaxable / gross) : 0);
+    const taxable = money((afterDisc - nonTaxableAfter) / (1 + rateSum));
+    const breakdown = breakdownFor(taxable);
+    const tax = money(breakdown.reduce((a, t) => a + t.amount, 0));
+    const subtotal = money(nonTaxableAfter + taxable);
+    return { subtotal, discount: d, taxes: breakdown, tax, total: afterDisc };
+  }
+  const subtotal = gross;
+  const taxableBase = grossTaxable;
   const taxable = Math.max(0, taxableBase - (subtotal ? d * (taxableBase / subtotal) : 0));
-  const breakdown = (Array.isArray(taxes) ? taxes : []).map((t) => ({ name: t.name, rate: t.rate, amount: money(taxable * (t.rate / 100)) })).filter((t) => t.amount > 0);
+  const breakdown = breakdownFor(taxable);
   const tax = money(breakdown.reduce((a, t) => a + t.amount, 0));
   return { subtotal, discount: d, taxes: breakdown, tax, total: money(subtotal - d + tax) };
 }
-function createInvoice({ customer_id = null, ticket_id = null, lines = [], discount = 0, notes = '', payments = [] }, actor) {
+function createInvoice({ customer_id = null, ticket_id = null, lines = [], discount = 0, notes = '', payments = [], tax_inclusive = false }, actor) {
   const s = getSettings();
   return tx(() => {
     if (!Array.isArray(lines)) throw new AppError('lines must be a list');
@@ -631,10 +654,10 @@ function createInvoice({ customer_id = null, ticket_id = null, lines = [], disco
         taxable: l.taxable ?? item?.taxable ?? 1 ? 1 : 0, from_ticket: !!l.from_ticket,
       };
     });
-    const totals = calcTotals(norm, discount, getTaxes(s));
+    const totals = calcTotals(norm, discount, getTaxes(s), { tax_inclusive });
     const number = nextNumber('invoices', s.invoice_prefix);
-    const r = run('INSERT INTO invoices (number, customer_id, ticket_id, subtotal, discount, tax, taxes, total, notes, created_by) VALUES (?,?,?,?,?,?,?,?,?,?)',
-      number, customer_id, ticket_id, totals.subtotal, totals.discount, totals.tax, JSON.stringify(totals.taxes), totals.total, notes, actor?.id || null);
+    const r = run('INSERT INTO invoices (number, customer_id, ticket_id, subtotal, discount, tax, taxes, total, notes, created_by, tax_inclusive) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+      number, customer_id, ticket_id, totals.subtotal, totals.discount, totals.tax, JSON.stringify(totals.taxes), totals.total, notes, actor?.id || null, tax_inclusive ? 1 : 0);
     const id = Number(r.lastInsertRowid);
     for (const l of norm) {
       run('INSERT INTO invoice_lines (invoice_id, item_id, description, qty, unit_price, unit_cost, taxable, from_ticket) VALUES (?,?,?,?,?,?,?,?)',
@@ -983,7 +1006,7 @@ module.exports = {
   listPrices, savePrice, deletePrice, quoteRepair,
   listTickets, getTicket, createTicket, updateTicket, setTicketStatus, addNote, addTicketItem, removeTicketItem, publicTicket,
   addDeposit, removeDeposit, ticketTimer, addManualTime, runningTimer, emit, WEBHOOK_EVENTS,
-  createInvoice, getInvoice, listInvoices, recordPayment, voidInvoice,
+  createInvoice, getInvoice, listInvoices, recordPayment, voidInvoice, calcTotals,
   listPOs, getPO, createPO, setPOStatus, receivePO, partsOrderList,
   listAppointments, bookAppointment, updateAppointment, clock, clockStatus,
   report, dashboard, localToday, defaultSupplier,

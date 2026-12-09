@@ -393,14 +393,14 @@ async function pageTicket(el, id) {
   };
   $$('[data-dep]', el).forEach((b) => (b.onclick = act(async () => { if (!confirm('Remove this deposit? Only do this if you refunded it.')) return; await DEL(`/tickets/${t.id}/deposits/${b.dataset.dep}`); reload(); })));
   if ($('#sign')) $('#sign').onclick = () => signaturePad(async (dataUrl) => { await PUT('/tickets/' + t.id, { signature: dataUrl }); reload(); });
-  $('#plabel').onclick = () => printHTML(`<div style="font-family:monospace;padding:4mm"><div style="font-size:20px;font-weight:700">${esc(t.number)}</div><div>${esc(t.customer_name)} ${esc(t.customer_phone)}</div><div>${esc(t.brand)} ${esc(t.model)}</div><div>${esc((t.issue || '').slice(0, 60))}</div><div>Due ${d(t.due_date)}</div>${t.passcode ? `<div>PW: ${esc(t.passcode)}</div>` : ''}</div>`, 'label');
-  $('#preceipt').onclick = () => printHTML(`<div class="doc">${docHead('Repair receipt', t.number, t.created_at)}
-    <p><b>Customer:</b> ${esc(t.customer_name)} · ${esc(t.customer_phone)}<br><b>Device:</b> ${esc(t.brand)} ${esc(t.model)} · ${esc(t.serial)}<br><b>Problem:</b> ${esc(t.issue)}<br><b>Estimate:</b> ${money(t.estimate)} · <b>Due:</b> ${d(t.due_date)}${t.deposit_total ? ` · <b>Deposit paid:</b> ${money(t.deposit_total)}` : ''}${Object.entries(t.custom || {}).map(([k, v]) => `<br><b>${esc(k)}:</b> ${esc(v)}`).join('')}</p>
-    <p><b>Track your repair:</b> ${esc(trackUrl)}</p><p style="font-size:11px">${esc(S.terms)}</p>
-    ${t.signature ? `<img src="${esc(t.signature)}" style="max-width:220px">` : '<p>Signature: ______________________</p>'}</div>`);
+  $('#plabel').onclick = () => printHTML(`<div style="font-family:monospace;padding:4mm"><div style="font-size:20px;font-weight:700">${esc(t.number)}</div><div>${esc(t.customer_name)} ${esc(t.customer_phone)}</div><div>${esc(t.brand)} ${esc(t.model)}</div><div>${esc((t.issue || '').slice(0, 60))}</div><div>Pour le ${d(t.due_date)}</div>${t.passcode ? `<div>Code : ${esc(t.passcode)}</div>` : ''}</div>`, 'label');
+  $('#preceipt').onclick = () => printHTML(`<div class="doc">${docHead('Reçu de réparation', t.number, t.created_at)}
+    <p><b>Client :</b> ${esc(t.customer_name)} · ${esc(t.customer_phone)}<br><b>Appareil :</b> ${esc(t.brand)} ${esc(t.model)} · ${esc(t.serial)}<br><b>Problème :</b> ${esc(t.issue)}<br><b>Estimation :</b> ${money(t.estimate)} · <b>Pour le :</b> ${d(t.due_date)}${t.deposit_total ? ` · <b>Dépôt payé :</b> ${money(t.deposit_total)}` : ''}${Object.entries(t.custom || {}).map(([k, v]) => `<br><b>${esc(k)}:</b> ${esc(v)}`).join('')}</p>
+    <p><b>Suivez votre réparation :</b> ${esc(trackUrl)}</p><p style="font-size:11px">${esc(S.terms)}</p>
+    ${t.signature ? `<img src="${esc(t.signature)}" style="max-width:220px">` : '<p>Signature : ______________________</p>'}</div>`);
 }
 function docHead(title, number, date) {
-  return `<div class="head"><div><div style="font-size:18px;font-weight:700">${esc(S.store_name)}</div><div>${esc(S.store_address)}</div><div>${esc(S.store_phone)} ${esc(S.store_email)}</div></div>
+  return `<div class="head"><div><div style="font-size:18px;font-weight:700">${esc(S.store_name)}</div><div>${esc(S.store_address)}</div><div>${esc(S.store_phone)} ${esc(S.store_email)}</div>${S.tax1_number ? `<div>N° TPS : ${esc(S.tax1_number)}</div>` : ''}${S.tax2_number ? `<div>N° TVQ : ${esc(S.tax2_number)}</div>` : ''}</div>
     <div style="text-align:right"><div style="font-size:18px;font-weight:700">${esc(title)}</div><div>${esc(number)}</div><div>${dt(date)}</div></div></div>`;
 }
 function signaturePad(onSave) {
@@ -561,14 +561,24 @@ async function pagePrices(el) {
 
 // ------------------------------------------------------------------ point of sale
 async function pagePOS(el) {
-  const cart = []; let customer = null; let discount = 0;
+  const cart = []; let customer = null; let discount = 0; let taxInclusive = false;
   const items = await GET('/items');
+  // Categories come only from the items' existing free-text `category`
+  // field — no category table or setting: unique non-empty values, sorted.
+  const posCategories = (list) => [...new Set(list.map((i) => (i.category || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  // Text search and category filter apply together; an item with no
+  // category only matches "All" (empty category).
+  const filterPosItems = (list, query, category) => {
+    const q = (query || '').toLowerCase();
+    return list.filter((i) => (!category || (i.category || '').trim() === category) && (!q || `${i.name} ${i.sku} ${i.barcode} ${i.category}`.toLowerCase().includes(q)));
+  };
+  let activeCategory = '';
+  const categories = posCategories(items);
   el.innerHTML = pageTop('Point of sale') + `<div class="pos"><div class="card">
-      <input id="q" placeholder="Scan barcode or search products…" autofocus><div class="tiles" id="tiles" style="margin-top:10px"></div></div>
+      <input id="q" placeholder="Scan barcode or search products…" autofocus><div class="row" id="cats" style="margin-top:10px;flex-wrap:wrap">${['', ...categories].map((c) => `<button class="btn${c === activeCategory ? ' primary' : ''}" data-cat="${esc(c)}">${c ? esc(c) : 'All'}</button>`).join('')}</div><div class="tiles" id="tiles" style="margin-top:10px"></div></div>
     <div class="card"><h2>Sale</h2><div id="cust"></div><div class="hr"></div><div id="cart"></div></div></div>`;
   const tiles = () => {
-    const q = $('#q').value.toLowerCase();
-    const list = items.filter((i) => !q || `${i.name} ${i.sku} ${i.barcode} ${i.category}`.toLowerCase().includes(q)).slice(0, 60);
+    const list = filterPosItems(items, $('#q').value, activeCategory).slice(0, 60);
     $('#tiles').innerHTML = list.map((i) => `<button class="tile" data-id="${i.id}"><b>${esc(i.name)}</b><span class="muted small">${money(i.price)}${i.kind !== 'service' ? ` · ${i.stock} left` : ''}</span></button>`).join('') || '<div class="muted">No match</div>';
     $$('.tile', el).forEach((b) => (b.onclick = () => add(items.find((i) => i.id == b.dataset.id))));
   };
@@ -584,9 +594,25 @@ async function pagePOS(el) {
     return legacy > 0 ? [{ name: 'Tax', rate: legacy }] : [];
   };
   const totals = () => {
-    const sub = cart.reduce((a, l) => a + l.qty * l.unit_price, 0);
-    const taxBase = cart.reduce((a, l) => a + (l.taxable ? l.qty * l.unit_price : 0), 0);
-    const disc = Math.min(discount, sub);
+    const gross = cart.reduce((a, l) => a + l.qty * l.unit_price, 0);
+    const taxBaseGross = cart.reduce((a, l) => a + (l.taxable ? l.qty * l.unit_price : 0), 0);
+    const disc = Math.min(discount, gross);
+    if (taxInclusive) {
+      // Prices already include the taxes: extract the pre-tax base
+      // (gross ÷ (1 + sum of active rates)); the discount applies to the
+      // tax-inclusive amount first. Non-taxable lines keep their price.
+      const rateSum = taxList().reduce((a, t) => a + t.rate / 100, 0);
+      const afterDisc = Math.round((gross - disc) * 100) / 100;
+      const nonTaxGross = gross - taxBaseGross;
+      const nonTaxAfter = nonTaxGross - (gross ? disc * nonTaxGross / gross : 0);
+      const taxable = Math.round((afterDisc - nonTaxAfter) / (1 + rateSum) * 100) / 100;
+      const taxes = taxList().map((t) => ({ ...t, amount: Math.round(taxable * (t.rate / 100) * 100) / 100 })).filter((t) => t.amount > 0);
+      const tax = Math.round(taxes.reduce((a, t) => a + t.amount, 0) * 100) / 100;
+      const sub = Math.round((nonTaxAfter + taxable) * 100) / 100;
+      return { sub, disc, taxes, tax, total: afterDisc };
+    }
+    const sub = gross;
+    const taxBase = taxBaseGross;
     const taxable = Math.max(0, taxBase - (sub ? disc * taxBase / sub : 0));
     const taxes = taxList().map((t) => ({ ...t, amount: Math.round(taxable * (t.rate / 100) * 100) / 100 })).filter((t) => t.amount > 0);
     const tax = Math.round(taxes.reduce((a, t) => a + t.amount, 0) * 100) / 100;
@@ -595,13 +621,13 @@ async function pagePOS(el) {
   const drawTotals = () => {
     const t = totals();
     const box = $('#tot'); if (!box) return;
-    box.innerHTML = `<tr><td>Subtotal</td><td class="right">${money(t.sub)}</td></tr><tr><td>Discount</td><td class="right">−${money(t.disc)}</td></tr>${t.taxes.map((x) => `<tr><td>${esc(x.name)} (${esc(x.rate)}%)</td><td class="right">${money(x.amount)}</td></tr>`).join('')}<tr class="grand"><td>Total</td><td class="right">${money(t.total)}</td></tr>`;
+    box.innerHTML = `<tr><td>Subtotal</td><td class="right">${money(t.sub)}</td></tr>${taxInclusive ? '<tr><td colspan="2" class="muted small">Prix taxes incluses</td></tr>' : ''}<tr><td>Discount</td><td class="right">−${money(t.disc)}</td></tr>${t.taxes.map((x) => `<tr><td>${esc(x.name)} (${esc(x.rate)}%)</td><td class="right">${money(x.amount)}</td></tr>`).join('')}<tr class="grand"><td>Total</td><td class="right">${money(t.total)}</td></tr>`;
   };
   // Inputs update the cart and totals on every keystroke without rebuilding the buttons,
   // so a click on Cash/Card right after typing is never lost.
   const draw = () => {
     $('#cart').innerHTML = cart.length ? `<table>${cart.map((l, i) => `<tr><td>${esc(l.description)}</td><td style="width:70px"><input type="number" min="1" step="1" value="${esc(l.qty)}" data-q="${i}" aria-label="Quantity"></td><td style="width:96px"><input type="number" min="0" step="0.01" value="${esc(l.unit_price)}" data-p="${i}" aria-label="Price"></td><td><button class="btn sm danger" data-x="${i}" aria-label="Remove">✕</button></td></tr>`).join('')}</table>
-      <div class="row" style="margin-top:8px"><label for="disc" style="margin:0">Discount</label><input type="number" min="0" step="0.01" id="disc" value="${discount || ''}" style="width:110px"></div>
+      <div class="row" style="margin-top:8px"><label for="disc" style="margin:0">Discount</label><input type="number" min="0" step="0.01" id="disc" value="${discount || ''}" style="width:110px"><label style="margin:0"><input type="checkbox" id="taxinc" ${taxInclusive ? 'checked' : ''}> Prix taxes incluses</label></div>
       <table class="totals" id="tot" style="margin-top:8px"></table>
       <div class="row" style="margin-top:10px">${['cash', 'card', 'transfer'].map((mth) => `<button class="btn primary" data-pay="${mth}">${mth[0].toUpperCase() + mth.slice(1)}</button>`).join('')}<button class="btn" data-pay="">Save unpaid</button><button class="btn danger" id="clear">Clear</button></div>`
       : '<div class="muted">Cart is empty. Tap a product or scan a barcode.</div>';
@@ -610,7 +636,8 @@ async function pagePOS(el) {
     $$('[data-p]', el).forEach((x) => (x.oninput = () => { cart[x.dataset.p].unit_price = Math.max(0, Number(x.value) || 0); drawTotals(); }));
     $$('[data-x]', el).forEach((x) => (x.onclick = () => { cart.splice(Number(x.dataset.x), 1); draw(); }));
     if ($('#disc')) $('#disc').oninput = (e) => { discount = Math.max(0, Number(e.target.value) || 0); drawTotals(); };
-    if ($('#clear')) $('#clear').onclick = () => { cart.length = 0; discount = 0; draw(); };
+    if ($('#taxinc')) $('#taxinc').onchange = (e) => { taxInclusive = e.target.checked; drawTotals(); };
+    if ($('#clear')) $('#clear').onclick = () => { cart.length = 0; discount = 0; taxInclusive = false; draw(); };
     $$('[data-pay]', el).forEach((b) => (b.onclick = act(async () => {
       const lines = cart.filter((l) => l.qty > 0);
       if (!lines.length) throw new Error('Cart is empty');
@@ -618,7 +645,7 @@ async function pagePOS(el) {
       const total = totals().total;
       if (method === 'cash') { const given = prompt(`Total ${money(total)} — cash received?`, total.toFixed(2)); if (given === null) return; if (Number(given) < total) throw new Error('Cash received is less than the total — use "Save unpaid" and take a partial payment on the invoice.'); const ch = Number(given) - total; if (ch > 0.004) alert(`Change due: ${money(ch)}`); }
       if (method === 'card') { const ref = prompt('Card reference / last 4 (optional)'); if (ref === null) return; reference = ref; }
-      const inv = await POST('/invoices', { customer_id: customer?.id || null, lines, discount, payments: method ? [{ method, reference }] : [] });
+      const inv = await POST('/invoices', { customer_id: customer?.id || null, lines, discount, tax_inclusive: taxInclusive, payments: method ? [{ method, reference }] : [] });
       toast('Sale ' + inv.number + ' saved'); location.hash = '#/invoices/' + inv.id;
     })));
   };
@@ -626,6 +653,8 @@ async function pagePOS(el) {
     if ($('#rmc')) $('#rmc').onclick = () => showCust(null);
     if ($('#addc')) $('#addc').onclick = () => { const m = modal('<h2>Customer</h2><div id="pk"></div>'); customerPicker($('#pk', m), (c2) => { closeModal(); showCust(c2); }); };
   };
+  const drawCats = () => $$('[data-cat]', el).forEach((b) => b.classList.toggle('primary', b.dataset.cat === activeCategory));
+  $$('[data-cat]', el).forEach((b) => (b.onclick = () => { activeCategory = b.dataset.cat; drawCats(); tiles(); }));
   $('#q').oninput = tiles;
   $('#q').onkeydown = (e) => { if (e.key === 'Enter') { const code = e.target.value.trim(); const hit = items.find((i) => i.barcode === code || i.sku === code); if (hit) { add(hit); e.target.value = ''; tiles(); } } };
   showCust(null); tiles(); draw();
@@ -649,34 +678,35 @@ function receipt80(i) {
   const row = (k, v) => `<div class="r80-row"><span>${esc(k)}</span><span>${esc(v)}</span></div>`;
   const taxes = i.taxes && i.taxes.length ? i.taxes : [{ name: 'Tax', rate: null, amount: i.tax }];
   return `<div class="receipt80">
-    <div class="r80-head"><div class="r80-shop">${esc(S.store_name)}</div><div>${esc(S.store_address)}</div><div>${esc(S.store_phone)} ${esc(S.store_email)}</div></div>
-    <div class="r80-title">${esc(i.status === 'paid' ? 'Receipt' : 'Invoice')} ${esc(i.number)}</div>
+    <div class="r80-head"><div class="r80-shop">${esc(S.store_name)}</div><div>${esc(S.store_address)}</div><div>${esc(S.store_phone)} ${esc(S.store_email)}</div>${S.tax1_number ? `<div>N° TPS : ${esc(S.tax1_number)}</div>` : ''}${S.tax2_number ? `<div>N° TVQ : ${esc(S.tax2_number)}</div>` : ''}</div>
+    <div class="r80-title">${esc(i.status === 'paid' ? 'Reçu' : 'Facture')} ${esc(i.number)}</div>
     <div>${dt(i.created_at)}</div>
-    <div>${esc(i.customer_name || 'Walk-in customer')}</div>
+    <div>${esc(i.customer_name || 'Client de passage')}</div>
     ${i.customer_phone || i.customer_email ? `<div>${esc(i.customer_phone || '')} ${esc(i.customer_email || '')}</div>` : ''}
-    ${i.ticket_number ? `<div>Repair ticket: ${esc(i.ticket_number)} · Warranty ${esc(i.warranty_days)} days</div>` : ''}
+    ${i.ticket_number ? `<div>Ticket de réparation : ${esc(i.ticket_number)} · Garantie de ${esc(i.warranty_days)} jours</div>` : ''}
     <div class="r80-sep"></div>
     ${i.lines.map((l) => `<div class="r80-line"><div>${esc(l.description)}</div><div class="r80-row"><span>${l.qty} × ${money(l.unit_price)}</span><span>${money(l.qty * l.unit_price)}</span></div></div>`).join('')}
     <div class="r80-sep"></div>
-    ${row('Subtotal', money(i.subtotal))}
-    ${i.discount ? row('Discount', '−' + money(i.discount)) : ''}
+    ${row('Sous-total', money(i.subtotal))}
+    ${i.tax_inclusive ? '<div class="r80-note">Prix taxes incluses</div>' : ''}
+    ${i.discount ? row('Rabais', '−' + money(i.discount)) : ''}
     ${taxes.map((x) => row(`${x.name}${x.rate != null ? ` (${x.rate}%)` : ''}`, money(x.amount))).join('')}
     <div class="r80-row r80-grand"><span>Total</span><span>${money(i.total)}</span></div>
-    ${row('Paid', money(i.paid))}
-    <div class="r80-row"><span><b>Balance</b></span><span><b>${money(i.balance)}</b></span></div>
-    ${i.overpaid ? `<div class="r80-note">Deposit exceeded the total by ${money(i.overpaid)} — added to the customer's store credit.</div>` : ''}
-    ${i.payments.length ? `<div class="r80-sep"></div><div>Payments: ${i.payments.map((p) => `${esc(p.method)} ${money(p.amount)} (${dt(p.created_at)})`).join('; ')}</div>` : ''}
+    ${row('Payé', money(i.paid))}
+    <div class="r80-row"><span><b>Solde</b></span><span><b>${money(i.balance)}</b></span></div>
+    ${i.overpaid ? `<div class="r80-note">Le dépôt a dépassé le total de ${money(i.overpaid)} — ajouté au crédit en boutique du client.</div>` : ''}
+    ${i.payments.length ? `<div class="r80-sep"></div><div>Paiements : ${i.payments.map((p) => `${esc(p.method)} ${money(p.amount)} (${dt(p.created_at)})`).join('; ')}</div>` : ''}
     <div class="r80-sep"></div>
     <div class="r80-terms">${esc(S.terms)}</div>
   </div>`;
 }
 async function pageInvoice(el, id) {
   const i = await GET('/invoices/' + id);
-  const doc = () => `<div class="doc">${docHead(i.status === 'paid' ? 'Receipt' : 'Invoice', i.number, i.created_at)}
-    <p><b>Bill to:</b> ${esc(i.customer_name || 'Walk-in customer')}<br>${esc(i.customer_phone || '')} ${esc(i.customer_email || '')}${i.ticket_number ? `<br><b>Repair ticket:</b> ${esc(i.ticket_number)} · Warranty ${esc(i.warranty_days)} days` : ''}</p>
-    <table><tr><th>Description</th><th style="text-align:right">Qty</th><th style="text-align:right">Price</th><th style="text-align:right">Amount</th></tr>${i.lines.map((l) => `<tr><td>${esc(l.description)}</td><td style="text-align:right">${l.qty}</td><td style="text-align:right">${money(l.unit_price)}</td><td style="text-align:right">${money(l.qty * l.unit_price)}</td></tr>`).join('')}</table>
-    <table class="totals" style="width:280px;margin-left:auto;margin-top:8px"><tr><td>Subtotal</td><td class="right">${money(i.subtotal)}</td></tr>${i.discount ? `<tr><td>Discount</td><td class="right">−${money(i.discount)}</td></tr>` : ''}${(i.taxes && i.taxes.length ? i.taxes : [{ name: 'Tax', rate: null, amount: i.tax }]).map((x) => `<tr><td>${esc(x.name)}${x.rate != null ? ` (${esc(x.rate)}%)` : ''}</td><td class="right">${money(x.amount)}</td></tr>`).join('')}<tr class="grand"><td>Total</td><td class="right">${money(i.total)}</td></tr><tr><td>Paid</td><td class="right">${money(i.paid)}</td></tr><tr><td><b>Balance</b></td><td class="right"><b>${money(i.balance)}</b></td></tr>${i.overpaid ? `<tr><td colspan="2" class="small">Deposit exceeded the total by ${money(i.overpaid)} — added to the customer's store credit.</td></tr>` : ''}</table>
-    ${i.payments.length ? `<p class="small">Payments: ${i.payments.map((p) => `${esc(p.method)} ${money(p.amount)} (${dt(p.created_at)})`).join('; ')}</p>` : ''}<p class="small">${esc(S.terms)}</p></div>`;
+  const doc = () => `<div class="doc">${docHead(i.status === 'paid' ? 'Reçu' : 'Facture', i.number, i.created_at)}
+    <p><b>Facturer à :</b> ${esc(i.customer_name || 'Client de passage')}<br>${esc(i.customer_phone || '')} ${esc(i.customer_email || '')}${i.ticket_number ? `<br><b>Ticket de réparation :</b> ${esc(i.ticket_number)} · Garantie de ${esc(i.warranty_days)} jours` : ''}</p>
+    <table><tr><th>Description</th><th style="text-align:right">Qté</th><th style="text-align:right">Prix</th><th style="text-align:right">Montant</th></tr>${i.lines.map((l) => `<tr><td>${esc(l.description)}</td><td style="text-align:right">${l.qty}</td><td style="text-align:right">${money(l.unit_price)}</td><td style="text-align:right">${money(l.qty * l.unit_price)}</td></tr>`).join('')}</table>
+    <table class="totals" style="width:280px;margin-left:auto;margin-top:8px"><tr><td>Sous-total</td><td class="right">${money(i.subtotal)}</td></tr>${i.tax_inclusive ? '<tr><td colspan="2" class="small">Prix taxes incluses</td></tr>' : ''}${i.discount ? `<tr><td>Rabais</td><td class="right">−${money(i.discount)}</td></tr>` : ''}${(i.taxes && i.taxes.length ? i.taxes : [{ name: 'Tax', rate: null, amount: i.tax }]).map((x) => `<tr><td>${esc(x.name)}${x.rate != null ? ` (${esc(x.rate)}%)` : ''}</td><td class="right">${money(x.amount)}</td></tr>`).join('')}<tr class="grand"><td>Total</td><td class="right">${money(i.total)}</td></tr><tr><td>Payé</td><td class="right">${money(i.paid)}</td></tr><tr><td><b>Solde</b></td><td class="right"><b>${money(i.balance)}</b></td></tr>${i.overpaid ? `<tr><td colspan="2" class="small">Le dépôt a dépassé le total de ${money(i.overpaid)} — ajouté au crédit en boutique du client.</td></tr>` : ''}</table>
+    ${i.payments.length ? `<p class="small">Paiements : ${i.payments.map((p) => `${esc(p.method)} ${money(p.amount)} (${dt(p.created_at)})`).join('; ')}</p>` : ''}<p class="small">${esc(S.terms)}</p></div>`;
   el.innerHTML = pageTop(`Invoice <span class="mono">${esc(i.number)}</span> ${statusPill(i.status)}`, `<button class="btn" id="printdoc">Print</button><button class="btn" id="print80">Print 80mm receipt</button>${i.balance > 0 && i.status !== 'void' ? '<button class="btn primary" id="pay">Take payment</button>' : ''}${isRole('manager') && i.status !== 'void' ? '<button class="btn danger" id="void">Void</button>' : ''}`) + `<div class="card">${doc()}</div>`;
   $('#printdoc').onclick = () => printHTML(doc());
   $('#print80').onclick = () => printHTML(receipt80(i), 'receipt80');
@@ -787,9 +817,9 @@ async function pageSettings(el, tab = 'store') {
   const t = $('#tab');
   const saveForm = (f, fields) => act(async (e) => { const v = form(e.target); const patch = {}; for (const k of fields) patch[k] = v[k]; S = await PUT('/settings', patch); refreshLogo(); toast('Saved'); });
   if (tab === 'store') {
-    t.innerHTML = `<form class="card" id="sf"><div class="grid g2">${field('Store name', inp('store_name', S.store_name))}${field('Phone', inp('store_phone', S.store_phone))}${field('Email', inp('store_email', S.store_email))}${field('Address', inp('store_address', S.store_address))}${field('Hours', inp('store_hours', S.store_hours))}${field('Currency (ISO code)', inp('currency', S.currency))}${field('Tax 1 name', inp('tax1_name', S.tax1_name))}${field('Tax 1 rate %', inp('tax1_rate', S.tax1_rate, 'type="number" step="0.001" min="0"'))}${field('Tax 2 name', inp('tax2_name', S.tax2_name))}${field('Tax 2 rate % (0 to disable)', inp('tax2_rate', S.tax2_rate, 'type="number" step="0.001" min="0"'))}${field('Time zone (for reports and “today”)', inp('timezone', S.timezone, 'list="tzs" placeholder="America/Chicago"') + `<datalist id="tzs">${(Intl.supportedValuesOf ? Intl.supportedValuesOf('timeZone') : []).map((z) => `<option value="${z}">`).join('')}</datalist>`)}${field('Public URL (for tracking links)', inp('public_url', S.public_url, 'placeholder="https://repairs.myshop.com"'))}</div>
+    t.innerHTML = `<form class="card" id="sf"><div class="grid g2">${field('Store name', inp('store_name', S.store_name))}${field('Phone', inp('store_phone', S.store_phone))}${field('Email', inp('store_email', S.store_email))}${field('Address', inp('store_address', S.store_address))}${field('Hours', inp('store_hours', S.store_hours))}${field('Currency (ISO code)', inp('currency', S.currency))}${field('Tax 1 name', inp('tax1_name', S.tax1_name))}${field('Tax 1 rate %', inp('tax1_rate', S.tax1_rate, 'type="number" step="0.001" min="0"'))}${field('N° TPS', inp('tax1_number', S.tax1_number))}${field('Tax 2 name', inp('tax2_name', S.tax2_name))}${field('Tax 2 rate % (0 to disable)', inp('tax2_rate', S.tax2_rate, 'type="number" step="0.001" min="0"'))}${field('N° TVQ', inp('tax2_number', S.tax2_number))}${field('Time zone (for reports and “today”)', inp('timezone', S.timezone, 'list="tzs" placeholder="America/Chicago"') + `<datalist id="tzs">${(Intl.supportedValuesOf ? Intl.supportedValuesOf('timeZone') : []).map((z) => `<option value="${z}">`).join('')}</datalist>`)}${field('Public URL (for tracking links)', inp('public_url', S.public_url, 'placeholder="https://repairs.myshop.com"'))}</div>
       ${field('Terms & conditions (shown at signature and on receipts)', `<textarea name="terms">${esc(S.terms)}</textarea>`)}<button class="btn primary">Save</button></form>`;
-    $('#sf').onsubmit = saveForm($('#sf'), ['store_name', 'store_phone', 'store_email', 'store_address', 'store_hours', 'currency', 'tax1_name', 'tax1_rate', 'tax2_name', 'tax2_rate', 'timezone', 'public_url', 'terms']);
+    $('#sf').onsubmit = saveForm($('#sf'), ['store_name', 'store_phone', 'store_email', 'store_address', 'store_hours', 'currency', 'tax1_name', 'tax1_rate', 'tax1_number', 'tax2_name', 'tax2_rate', 'tax2_number', 'timezone', 'public_url', 'terms']);
   }
   if (tab === 'tickets') {
     t.innerHTML = `<form class="card" id="sf"><div class="grid g2">${field('Ticket prefix', inp('ticket_prefix', S.ticket_prefix))}${field('Invoice prefix', inp('invoice_prefix', S.invoice_prefix))}${field('Default warranty (days)', inp('default_warranty_days', S.default_warranty_days, 'type="number"'))}${field('Diagnostic fee', inp('diagnostic_fee', S.diagnostic_fee, 'type="number" step="0.01"'))}</div>
