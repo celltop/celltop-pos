@@ -212,7 +212,7 @@ test('migration appends the model column at the end', () => {
 
 test('saveItem stores the model like the category and subcategory', () => {
   const services = fs.readFileSync(path.join(__dirname, '..', 'src', 'services.js'), 'utf8');
-  assert.match(services, /'subcategory', 'model', 'kind'/);
+  assert.match(services, /'subcategory', 'model', 'brand', 'battery_pct', 'grade', 'color', 'storage', 'kind'/);
 });
 
 // ------------------------------------------------------------------ HTTP

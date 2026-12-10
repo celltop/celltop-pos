@@ -136,9 +136,13 @@ test('A4 invoice (doc) uses French customer-facing labels', () => {
 
 test('repair receipt and ticket label use French labels', () => {
   const receipt = extractStatement(js, "$('#preceipt').onclick", '`);');
-  for (const fr of ['Reçu de réparation', 'Client :', 'Appareil :', 'Problème :', 'Estimation :', 'Pour le :', 'Dépôt payé :', 'Suivez votre réparation :']) {
+  for (const fr of ['Reçu de réparation', 'Client :', 'Appareil :', 'Problème :', 'Estimation :', 'Dépôt payé :', 'Suivez votre réparation :']) {
     assert.ok(receipt.includes(fr), 'missing French label in repair receipt: ' + fr);
   }
+  // No promised date on the receipt since 2026-12-09: the "Pour le"
+  // label was removed from what the client receives (the staff label
+  // below still has it).
+  assert.ok(!receipt.includes('Pour le'), 'repair receipt still shows a promised date');
   for (const en of ['Repair receipt', 'Customer:', 'Device:', 'Problem:', 'Estimate:', 'Due:', 'Deposit paid:', 'Track your repair:']) {
     assert.ok(!receipt.includes(en), 'English label still present in repair receipt: ' + en);
   }

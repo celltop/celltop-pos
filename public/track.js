@@ -13,6 +13,5 @@ fetch('/api/track/' + encodeURIComponent(code)).then((r) => r.ok ? r.json() : Pr
       ${t.estimate ? `<p>Estimation : <b>${esc(money(t.estimate, t.currency))}</b></p>` : ''}
     </div>
     ${t.updates.length ? `<div class="card" style="margin-top:12px"><h2>Nouvelles du technicien</h2>${t.updates.map((u) => `<div class="note"><div class="meta">${new Date(u.at.replace(' ', 'T') + 'Z').toLocaleString()}</div>${esc(u.body)}</div>`).join('')}</div>` : ''}
-    <div class="card" style="margin-top:12px"><h2>Des questions ?</h2><p>${[t.store.phone, t.store.address].filter(Boolean).map(esc).join('<br>')}${t.store.hours ? `<br><span class="muted">${esc(t.store.hours)}</span>` : ''}</p></div>
-    <p class="small muted" style="text-align:center;margin-top:20px">Powered by <a href="https://openrepairpos.com" target="_blank" rel="noopener">OpenRepairPOS</a></p>`;
+    <div class="card" style="margin-top:12px"><h2>Des questions ?</h2><p>${[t.store.phone, t.store.address].filter(Boolean).map(esc).join('<br>')}${t.store.hours ? `<br><span class="muted">${esc(t.store.hours)}</span>` : ''}</p></div>`;
 }).catch(() => { document.getElementById('app').innerHTML = '<div class="card empty">Nous n\'avons pas trouvé cette réparation. Vérifiez le lien ou appelez la boutique.</div>'; });

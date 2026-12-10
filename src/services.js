@@ -234,14 +234,27 @@ function saveCustomer(data, id = null) {
 // ---------------------------------------------------------------- inventory
 function searchItems({ q = '', kind = '', low = false, limit = 200 } = {}) {
   const like = `%${q.trim()}%`;
-  return all(
+  const rows = all(
     `SELECT * FROM items WHERE active = 1
-       AND (? = '' OR name LIKE ? OR sku LIKE ? OR barcode = ? OR category LIKE ? OR supplier_sku LIKE ?)
+       AND (? = '' OR name LIKE ? OR sku LIKE ? OR barcode = ? OR category LIKE ? OR supplier_sku LIKE ?
+            OR brand LIKE ? OR model LIKE ? OR color LIKE ? OR storage LIKE ?
+            OR EXISTS (SELECT 1 FROM serials s WHERE s.item_id = items.id AND s.serial LIKE ?))
        AND (? = '' OR kind = ?)
        AND (? = 0 OR (kind <> 'service' AND stock <= min_stock))
      ORDER BY name LIMIT ?`,
-    q.trim(), like, like, q.trim(), like, like, kind, kind, low ? 1 : 0, lim(limit, 200),
+    q.trim(), like, like, q.trim(), like, like, like, like, like, like, like, kind, kind, low ? 1 : 0, lim(limit, 200),
   );
+  // Serials ride with the list so the till can find a device by IMEI:
+  // scanning types the serial into the search box, and the lookup runs
+  // against this list — exactly like a barcode today. Devices are few,
+  // so one extra query for the whole list is cheap.
+  if (rows.length) {
+    const byId = {};
+    all(`SELECT item_id, serial FROM serials WHERE item_id IN (${rows.map(() => '?').join(',')})`, ...rows.map((r) => r.id))
+      .forEach((s) => (byId[s.item_id] = byId[s.item_id] || []).push(s.serial));
+    rows.forEach((r) => { if (byId[r.id]) r.serials = byId[r.id]; });
+  }
+  return rows;
 }
 function getItem(id) {
   const i = get('SELECT * FROM items WHERE id = ?', id);
@@ -250,22 +263,70 @@ function getItem(id) {
   i.serials = all("SELECT * FROM serials WHERE item_id = ? ORDER BY id DESC LIMIT 200", id);
   return i;
 }
+// Unique devices: one unit, one serial. Grade is A (excellent), B (good)
+// or C (acceptable); battery is a 0–100 % health reading, empty when the
+// device has nothing to report (e.g. a desktop computer).
+function checkDeviceFields(data) {
+  if (data.grade !== undefined && data.grade !== null && String(data.grade) !== '' && !['A', 'B', 'C'].includes(String(data.grade).toUpperCase())) throw new AppError('Grade must be A, B or C');
+  if (data.battery_pct !== undefined && data.battery_pct !== null && data.battery_pct !== '') {
+    const b = Number(data.battery_pct);
+    if (!Number.isFinite(b) || b < 0 || b > 100) throw new AppError('Battery must be between 0 and 100');
+  }
+}
+function serialTaken(serial) {
+  return !!get('SELECT 1 FROM serials WHERE serial = ?', String(serial).trim());
+}
+function deviceName(data) {
+  const base = [String(data.brand || '').trim(), String(data.model || '').trim()].filter(Boolean).join(' ');
+  const extra = [String(data.storage || '').trim(), String(data.color || '').trim()].filter(Boolean).join(' · ');
+  return extra ? `${base} · ${extra}` : base;
+}
 function saveItem(data, id = null, actor) {
-  const f = ['sku', 'name', 'category', 'subcategory', 'model', 'kind', 'cost', 'price', 'min_stock', 'supplier', 'supplier_sku', 'barcode', 'taxable'];
-  const val = (k) => (['cost', 'price', 'min_stock'].includes(k) ? Number(data[k]) || 0 : k === 'taxable' ? (data[k] === false || data[k] === 0 ? 0 : 1) : k === 'sku' ? (data[k] ? String(data[k]) : null) : String(data[k] ?? ''));
+  const f = ['sku', 'name', 'category', 'subcategory', 'model', 'brand', 'battery_pct', 'grade', 'color', 'storage', 'kind', 'cost', 'price', 'min_stock', 'supplier', 'supplier_sku', 'barcode', 'taxable'];
+  const val = (k) => {
+    if (['cost', 'price', 'min_stock'].includes(k)) return Number(data[k]) || 0;
+    if (k === 'taxable') return (data[k] === false || data[k] === 0 ? 0 : 1);
+    if (k === 'sku') return (data[k] ? String(data[k]) : null);
+    if (k === 'battery_pct') return (data[k] === '' || data[k] == null ? null : Math.round(Number(data[k]) || 0));
+    if (k === 'grade') return String(data[k] || '').toUpperCase();
+    return String(data[k] ?? '');
+  };
   return tx(() => {
     if (id) {
       if (!get('SELECT 1 FROM items WHERE id = ?', id)) throw notFound('Item');
       const sets = f.filter((k) => k in data);
       if (sets.length) run(`UPDATE items SET ${sets.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`, ...sets.map(val), id);
-      return getItem(id);
+      const after = getItem(id);
+      if (after.kind === 'device') {
+        checkDeviceFields(data);
+        if (!after.brand || !after.model) throw new AppError('A device needs a brand and a model');
+        if (!get('SELECT 1 FROM serials WHERE item_id = ?', id)) throw new AppError('A device needs a serial number');
+      }
+      return after;
+    }
+    if (data.kind === 'device') {
+      checkDeviceFields(data);
+      if (!String(data.brand || '').trim() || !String(data.model || '').trim()) throw new AppError('A device needs a brand and a model');
+      if (!['A', 'B', 'C'].includes(String(data.grade || '').toUpperCase())) throw new AppError('Grade must be A, B or C');
+      const serial = String(data.serial || '').trim();
+      if (!serial) throw new AppError('Serial / IMEI is required for a device');
+      if (serialTaken(serial)) throw new AppError('Serial already exists');
+      if (!data.name) data.name = deviceName(data);
+      if (!data.category) data.category = 'Devices';
+      if (!data.subcategory) data.subcategory = String(data.brand).trim();
+      data.min_stock = 0;
     }
     if (!data.name) throw new AppError('name is required');
     if (!data.kind) data.kind = 'part';
     if (!data.sku) data.sku = 'SKU' + Date.now().toString(36).toUpperCase() + crypto.randomBytes(2).toString('hex').toUpperCase();
     const r = run(`INSERT INTO items (${f.join(',')}) VALUES (${f.map(() => '?').join(',')})`, ...f.map(val));
     const newId = Number(r.lastInsertRowid);
-    if (Number(data.stock)) adjustStock({ item_id: newId, qty: Number(data.stock), reason: 'Opening stock' }, actor);
+    if (data.kind === 'device') {
+      // One unit, one serial: stock is 1 by construction, and the serial
+      // is the thing that can only sell once (see takeSerial).
+      adjustStock({ item_id: newId, qty: 1, reason: 'Opening stock' }, actor);
+      run('INSERT INTO serials (item_id, serial) VALUES (?, ?)', newId, String(data.serial).trim());
+    } else if (Number(data.stock)) adjustStock({ item_id: newId, qty: Number(data.stock), reason: 'Opening stock' }, actor);
     return getItem(newId);
   });
 }
@@ -292,6 +353,34 @@ function importItems(items, actor) {
     try { return saveItem(it, null, actor); } catch (e) { const f = friendlyError(e); if (!f) throw e; throw new AppError(`Row ${i + 1}: ${f.message}. Nothing was imported.`); }
   }));
 }
+// Supplier order import (e.g. a MobileSentrix order PDF or an MK Mobile
+// invoice PDF): match each line to a product already in the inventory by
+// supplier SKU and add the received quantity to its stock. New products are
+// NOT created — they are listed as skipped so the shop creates them by hand
+// first. Cost and price are never changed by a receipt.
+function importSupplierOrder({ order_number = '', supplier = '', lines } = {}, actor) {
+  if (!Array.isArray(lines)) throw new AppError('lines must be a list');
+  const n = String(order_number || '').trim();
+  const tag = supplier === 'mk-mobile' ? 'MK' : 'MS';
+  const ref = n ? `${tag}-${n}` : (supplier === 'mk-mobile' ? 'MK Mobile invoice' : 'MobileSentrix order');
+  return tx(() => {
+    const received = []; const skipped = [];
+    for (const line of lines) {
+      const sku = String(line.sku || '').trim();
+      const qty = num(line.qty);
+      if (!sku || !(qty > 0)) continue; // footer/total rows and blank lines
+      const name = String(line.name || '').trim();
+      // Unique devices (stock of 1, one serial) and services never take
+      // received stock: only stockable parts and products can match.
+      const item = get(`SELECT * FROM items WHERE active = 1 AND kind <> 'device' AND kind <> 'service' AND supplier_sku <> '' AND supplier_sku = ?`, sku)
+        || get(`SELECT * FROM items WHERE active = 1 AND kind <> 'device' AND kind <> 'service' AND sku = ?`, sku);
+      if (!item) { skipped.push({ name, sku, qty }); continue; }
+      const after = adjustStock({ item_id: item.id, qty, reason: 'Received', ref }, actor);
+      received.push({ item_id: item.id, name: item.name, sku, qty, stock_after: after.stock });
+    }
+    return { order_number: String(order_number || '').trim(), received, skipped };
+  });
+}
 function stockCount({ counts } = {}, actor) {
   if (!Array.isArray(counts)) throw new AppError('counts must be a list of { item_id, counted }');
   // counts: [{item_id, counted}] — sets stock to the physical count and logs the difference
@@ -304,9 +393,29 @@ function stockCount({ counts } = {}, actor) {
 }
 function addSerials({ item_id, serials }, actor) {
   return tx(() => {
-    for (const s of serials.filter(Boolean)) run('INSERT INTO serials (item_id, serial) VALUES (?, ?)', item_id, s.trim());
+    const item = get('SELECT * FROM items WHERE id = ?', item_id);
+    if (!item) throw notFound('Item');
+    // A device has exactly one serial, set when it was added.
+    if (item.kind === 'device') throw new AppError('A device has a single serial, set when it was added');
+    for (const s of serials.filter(Boolean)) {
+      const serial = s.trim();
+      if (serialTaken(serial)) throw new AppError(`Serial already exists: ${serial}`);
+      run('INSERT INTO serials (item_id, serial) VALUES (?, ?)', item_id, serial);
+    }
     return getItem(item_id);
   });
+}
+// A device's serial is the thing that can only sell once: in_stock until
+// it is sold at the till or attached to a repair. The ref names the sale
+// document, so voiding a retail sale can put it back in stock.
+function takeSerial(item_id, ref) {
+  const s = get(`SELECT * FROM serials WHERE item_id = ? AND status = 'in_stock' ORDER BY id LIMIT 1`, item_id);
+  if (!s) throw new AppError('This device is already sold');
+  run(`UPDATE serials SET status = 'sold', ref = ? WHERE id = ?`, ref, s.id);
+  return s;
+}
+function returnSerial(item_id, ref) {
+  run(`UPDATE serials SET status = 'in_stock', ref = '' WHERE item_id = ? AND status = 'sold' AND ref = ?`, item_id, ref);
 }
 
 // ---------------------------------------------------------------- price list (repair quotes)
@@ -499,6 +608,13 @@ function addTicketItem({ ticket_id, item_id = null, description, qty = 1, unit_p
     qty = posQty(qty);
     let item = null;
     if (item_id) { item = get('SELECT * FROM items WHERE id = ?', item_id); if (!item) throw notFound('Item'); }
+    if (item && item.kind === 'device') {
+      if (qty !== 1) throw new AppError('A device is added one at a time');
+      // Reserve the unit now: its serial is marked sold with the ticket
+      // number, so the till cannot sell the same device while it is on
+      // a repair. Removing the line puts it back (removeTicketItem).
+      takeSerial(item.id, t.number);
+    }
     run('INSERT INTO ticket_items (ticket_id, item_id, description, qty, unit_price, unit_cost, kind, taxable, tax_inclusive) VALUES (?,?,?,?,?,?,?,?,?)',
       ticket_id, item_id, String(description || item?.name || 'Labor'), qty,
       Math.max(0, money(unit_price ?? item?.price ?? 0)), item?.cost ?? 0, kind || (item ? (item.kind === 'service' ? 'labor' : 'part') : 'labor'), item ? item.taxable : 1, tax_inclusive ? 1 : 0);
@@ -533,6 +649,8 @@ function removeTicketItem({ ticket_id, line_id }, actor) {
     const t = get('SELECT number, invoice_id FROM tickets WHERE id = ?', ticket_id);
     if (t.invoice_id) throw new AppError('Ticket is already invoiced — void the invoice first to change parts or labor');
     if (line.item_id && get("SELECT 1 FROM items WHERE id = ? AND kind <> 'service'", line.item_id)) adjustStock({ item_id: line.item_id, qty: line.qty, reason: 'Removed from repair', ref: t.number }, actor);
+    // A device taken off a repair goes back in stock with its serial.
+    if (line.item_id && get("SELECT 1 FROM items WHERE id = ? AND kind = 'device'", line.item_id)) returnSerial(line.item_id, t.number);
     run('DELETE FROM ticket_items WHERE id = ?', line_id);
     return getTicket(ticket_id);
   });
@@ -672,10 +790,12 @@ function createInvoice({ customer_id = null, ticket_id = null, lines = [], disco
     // Lines sent by a client are always retail lines: only the ticket's own parts may skip the stock deduction.
     const clientLines = lines.map((l) => ({ ...(l && typeof l === 'object' ? l : {}), from_ticket: false }));
     let finalLines = clientLines;
+    let ticketNo = '';
     if (ticket_id) {
       const t = getTicket(ticket_id);
       if (t.invoice_id) throw new AppError(`Ticket already invoiced (${get('SELECT number FROM invoices WHERE id = ?', t.invoice_id)?.number})`);
       ticket_id = t.id;
+      ticketNo = t.number;
       customer_id = t.customer_id; // a ticket is always invoiced to its own customer (deposits and credit follow it)
       finalLines = [...t.items.map((i) => ({ item_id: i.item_id, description: i.description, qty: i.qty, unit_price: i.unit_price, unit_cost: i.unit_cost, taxable: i.taxable, tax_inclusive: i.tax_inclusive, from_ticket: true })), ...clientLines];
       // A ticket with no parts or labor bills its estimate — even when
@@ -688,13 +808,42 @@ function createInvoice({ customer_id = null, ticket_id = null, lines = [], disco
       customer_id = int(customer_id);
     } else customer_id = null;
     if (!finalLines.length) throw new AppError('Invoice needs at least one line');
+    // A device claimed twice on one invoice (two cart lines, or the till
+    // plus a ticket line) must fail: both lines would otherwise find the
+    // same in-stock serial.
+    const claimedSerials = new Set();
     const norm = finalLines.map((l) => {
       const item = l.item_id ? get('SELECT * FROM items WHERE id = ?', l.item_id) : null;
       if (l.item_id && !item) throw notFound('Item');
+      const qty = l.from_ticket ? num(l.qty, 1) : posQty(l.qty ?? 1);
+      let description = String(l.description || item?.name || 'Item');
+      let device_serial_id = null;
+      if (item?.kind === 'device') {
+        if (qty !== 1) throw new AppError('A device sells one at a time');
+        let s;
+        if (l.from_ticket) {
+          // Attached to the repair earlier: its serial was marked sold
+          // with the ticket number, so the till could not sell it meanwhile.
+          s = get(`SELECT * FROM serials WHERE item_id = ? AND status = 'sold' AND ref = ? ORDER BY id LIMIT 1`, item.id, ticketNo);
+          if (!s) throw new AppError(`${item.name} is no longer on this ticket`);
+        } else {
+          s = get(`SELECT * FROM serials WHERE item_id = ? AND status = 'in_stock' ORDER BY id LIMIT 1`, item.id);
+          if (!s || claimedSerials.has(s.id)) throw new AppError(`${item.name} is already sold`);
+          claimedSerials.add(s.id);
+          device_serial_id = s.id;
+        }
+        // The facts are appended server-side, after whatever the cashier
+        // typed in the description box — the serial can never be erased
+        // at the till, and it prints on the invoice and the 80 mm receipt.
+        const facts = [`IMEI ${s.serial}`];
+        if (item.battery_pct !== null && item.battery_pct !== undefined && item.battery_pct !== '') facts.push(`Batterie ${item.battery_pct}%`);
+        if (item.grade) facts.push(`Grade ${item.grade}`);
+        description = `${description} — ${facts.join(' · ')}`;
+      }
       return {
-        item_id: item?.id || null, description: String(l.description || item?.name || 'Item'), qty: l.from_ticket ? num(l.qty, 1) : posQty(l.qty ?? 1),
+        item_id: item?.id || null, description, qty,
         unit_price: Math.max(0, money(l.unit_price ?? item?.price ?? 0)), unit_cost: Math.max(0, num(l.unit_cost ?? item?.cost ?? 0)),
-        taxable: l.taxable ?? item?.taxable ?? 1 ? 1 : 0, from_ticket: !!l.from_ticket,
+        taxable: l.taxable ?? item?.taxable ?? 1 ? 1 : 0, from_ticket: !!l.from_ticket, device_serial_id,
         // Per line (the whole-invoice flag marks every line). A POS ticket
         // sale overrides the ticket lines' own flags with the cart line's
         // TTC box, so the till total and the invoice total agree.
@@ -714,6 +863,9 @@ function createInvoice({ customer_id = null, ticket_id = null, lines = [], disco
         id, l.item_id, l.description, l.qty, l.unit_price, l.unit_cost, l.taxable, l.from_ticket ? 1 : 0, l.tax_inclusive);
       // Retail sales take stock now; ticket parts were already taken when attached to the repair.
       if (l.item_id && !l.from_ticket && get("SELECT 1 FROM items WHERE id = ? AND kind <> 'service'", l.item_id)) adjustStock({ item_id: l.item_id, qty: -l.qty, reason: 'Sale', ref: number }, actor);
+      // The device is sold now: its serial leaves stock with this invoice
+      // as ref, so voiding the sale can put it back.
+      if (l.device_serial_id) run(`UPDATE serials SET status = 'sold', ref = ? WHERE id = ?`, number, l.device_serial_id);
     }
     if (ticket_id) {
       run('UPDATE tickets SET invoice_id = ? WHERE id = ?', id, ticket_id);
@@ -823,7 +975,11 @@ function voidInvoice(id, actor) {
     }
     // Return stock for retail lines (parts copied from a ticket stay on the ticket).
     for (const l of inv.lines) {
-      if (l.item_id && !l.from_ticket && get("SELECT 1 FROM items WHERE id = ? AND kind <> 'service'", l.item_id)) adjustStock({ item_id: l.item_id, qty: l.qty, reason: 'Void', ref: inv.number }, actor);
+      if (!l.item_id || l.from_ticket) continue;
+      const kind = get('SELECT kind FROM items WHERE id = ?', l.item_id)?.kind;
+      if (kind && kind !== 'service') adjustStock({ item_id: l.item_id, qty: l.qty, reason: 'Void', ref: inv.number }, actor);
+      // Undoing a device sale puts its serial back in stock.
+      if (kind === 'device') returnSerial(l.item_id, inv.number);
     }
     // Store credit spent on this invoice goes back to the customer.
     const credit = money(inv.payments.filter((p) => p.method === 'store_credit').reduce((a, p) => a + p.amount, 0));
@@ -1062,7 +1218,7 @@ function dashboard() {
 }
 
 module.exports = {
-  friendlyError, importItems,
+  friendlyError, importItems, importSupplierOrder,
   AppError, getSettings, updateSettings, getTaxes, DEFAULT_SETTINGS, audit,
   searchCustomers, getCustomer, saveCustomer, addStoreCredit,
   searchItems, getItem, saveItem, deleteItem, adjustStock, stockCount, addSerials,

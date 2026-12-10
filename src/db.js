@@ -160,6 +160,19 @@ const MIGRATIONS = [
   `
   ALTER TABLE items ADD COLUMN model TEXT DEFAULT '';
   `,
+  // Unique devices (phones, laptops — one unit, one serial): brand and
+  // condition fields on the item, the serial itself lives in `serials`
+  // (one row per device, status in_stock → sold). No UNIQUE index on
+  // serials.serial: older shops may already hold duplicate serials, and
+  // a failing index would block the whole migration — uniqueness is
+  // enforced in code (saveItem / addSerials) instead.
+  `
+  ALTER TABLE items ADD COLUMN brand TEXT DEFAULT '';
+  ALTER TABLE items ADD COLUMN battery_pct INTEGER;
+  ALTER TABLE items ADD COLUMN grade TEXT DEFAULT '';
+  ALTER TABLE items ADD COLUMN color TEXT DEFAULT '';
+  ALTER TABLE items ADD COLUMN storage TEXT DEFAULT '';
+  `,
 ];
 
 function migrate() {

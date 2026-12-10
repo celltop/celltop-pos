@@ -153,3 +153,64 @@ test('qrSvg falls back to plain text if the library fails to load', () => {
   assert.ok(out.includes(TRACK_URL), 'fallback must still print the tracking URL');
   assert.ok(!out.includes('<svg'), 'fallback must not pretend to be a QR code');
 });
+
+// Repair receipt, walk-in ticket (2026-12-09): no customer on file, so
+// the receipt must print no client line at all (never "Client de
+// passage") and no promised date ("Pour le"). The price estimate stays.
+// With a customer, the name and phone still print as before.
+const walkIn = { ...ticket, customer_name: null, customer_phone: '', customer_email: '' };
+
+test('A4 repair receipt, walk-in: no client line, no promised date', () => {
+  const qrSvg = loadQrSvg();
+  const docHead = loadDocHead();
+  const el = {};
+  let printed = null;
+  const stmt = extractStatement(js, "$('#preceipt').onclick", '`);');
+  const run = new Function('$', 'printHTML', 'docHead', 'esc', 'money', 'd', 'S', 'qrSvg', 't', 'trackUrl', stmt + '; return $("#preceipt").onclick;');
+  const onclick = run(() => el, (html) => { printed = html; }, docHead, escStub, moneyStub, dStub, SStub, qrSvg, walkIn, TRACK_URL);
+  onclick();
+  assert.ok(printed, 'printHTML was not called');
+  assert.ok(!printed.includes('Client de passage'), 'walk-in A4 receipt says Client de passage');
+  assert.ok(!printed.includes('Client :'), 'walk-in A4 receipt prints an empty client line');
+  assert.ok(!printed.includes('Pour le'), 'walk-in A4 receipt shows a promised date');
+  assert.ok(!printed.includes('2026-12-09'), 'walk-in A4 receipt shows the due date');
+  for (const info of ['Reçu de réparation', 'T-1001', 'Apple iPhone 14 Pro Max', 'cracked screen', '$149.99', TRACK_URL]) {
+    assert.ok(printed.includes(info), 'walk-in A4 receipt is missing: ' + info);
+  }
+});
+
+test('A4 repair receipt, named customer: client line still prints, no promised date', () => {
+  const qrSvg = loadQrSvg();
+  const docHead = loadDocHead();
+  const el = {};
+  let printed = null;
+  const stmt = extractStatement(js, "$('#preceipt').onclick", '`);');
+  const run = new Function('$', 'printHTML', 'docHead', 'esc', 'money', 'd', 'S', 'qrSvg', 't', 'trackUrl', stmt + '; return $("#preceipt").onclick;');
+  const onclick = run(() => el, (html) => { printed = html; }, docHead, escStub, moneyStub, dStub, SStub, qrSvg, ticket, TRACK_URL);
+  onclick();
+  assert.ok(printed.includes('Client :'), 'named-customer A4 receipt lost the client line');
+  assert.ok(printed.includes('Ana'), 'named-customer A4 receipt lost the name');
+  assert.ok(!printed.includes('Pour le'), 'named-customer A4 receipt shows a promised date');
+});
+
+test('80mm repair receipt, walk-in: no Client de passage, no promised date', () => {
+  const receipt80 = loadTicketReceipt80();
+  const out = receipt80(walkIn, TRACK_URL);
+  assert.ok(!out.includes('Client de passage'), 'walk-in 80mm receipt says Client de passage');
+  assert.ok(!out.includes('Pour le'), 'walk-in 80mm receipt shows a promised date');
+  assert.ok(!out.includes('2026-12-09'), 'walk-in 80mm receipt shows the due date');
+  for (const info of ['Reçu de réparation T-1001', 'Apple iPhone 14 Pro Max', 'cracked screen', '$149.99', TRACK_URL]) {
+    assert.ok(out.includes(info), 'walk-in 80mm receipt is missing: ' + info);
+  }
+});
+
+test('80mm repair receipt, named customer: name still prints', () => {
+  const receipt80 = loadTicketReceipt80();
+  const out = receipt80(ticket, TRACK_URL);
+  assert.ok(out.includes('Ana'), 'named-customer 80mm receipt lost the name');
+  assert.ok(!out.includes('Pour le'), 'named-customer 80mm receipt shows a promised date');
+});
+
+test('staff device label still shows the due date', () => {
+  assert.ok(js.includes('<div>Pour le ${d(t.due_date)}</div>'), 'device label lost the due date');
+});
