@@ -79,6 +79,7 @@ add('POST', '/tickets/:id/time', 'tech', (c) => S.addManualTime({ ...c.body, tic
 add('GET', '/items', 'tech', (c) => S.searchItems({ ...c.query, low: c.query.low === '1' }));
 add('POST', '/items', 'manager', (c) => S.saveItem(c.body, null, c.user));
 add('POST', '/items/import', 'manager', (c) => S.importItems(c.body.items, c.user));
+add('POST', '/items/import-order', 'manager', (c) => S.importSupplierOrder(c.body, c.user));
 add('GET', '/items/:id', 'tech', (c) => S.getItem(c.id));
 add('PUT', '/items/:id', 'manager', (c) => S.saveItem(c.body, c.id, c.user));
 add('DELETE', '/items/:id', 'manager', (c) => S.deleteItem(c.id));

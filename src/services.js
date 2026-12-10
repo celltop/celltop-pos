@@ -232,17 +232,24 @@ function saveCustomer(data, id = null) {
 }
 
 // ---------------------------------------------------------------- inventory
-function searchItems({ q = '', kind = '', low = false, limit = 200 } = {}) {
+function searchItems({ q = '', kind = '', category = '', low = false, limit = 200 } = {}) {
   const like = `%${q.trim()}%`;
+  // Category filter: exact match on the trimmed free-text category, like
+  // the kind filter. The list is grouped by category (empty category
+  // first), alphabetical by name inside each group — the Inventory tab
+  // renders a header row per group, so the list reads category by
+  // category instead of one long alphabetical list.
+  const cat = String(category || '').trim();
   const rows = all(
     `SELECT * FROM items WHERE active = 1
        AND (? = '' OR name LIKE ? OR sku LIKE ? OR barcode = ? OR category LIKE ? OR supplier_sku LIKE ?
             OR brand LIKE ? OR model LIKE ? OR color LIKE ? OR storage LIKE ?
             OR EXISTS (SELECT 1 FROM serials s WHERE s.item_id = items.id AND s.serial LIKE ?))
        AND (? = '' OR kind = ?)
+       AND (? = '' OR TRIM(category) = ?)
        AND (? = 0 OR (kind <> 'service' AND stock <= min_stock))
-     ORDER BY name LIMIT ?`,
-    q.trim(), like, like, q.trim(), like, like, like, like, like, like, like, kind, kind, low ? 1 : 0, lim(limit, 200),
+     ORDER BY category, name LIMIT ?`,
+    q.trim(), like, like, q.trim(), like, like, like, like, like, like, like, kind, kind, cat, cat, low ? 1 : 0, lim(limit, 200),
   );
   // Serials ride with the list so the till can find a device by IMEI:
   // scanning types the serial into the search box, and the lookup runs
@@ -352,6 +359,34 @@ function importItems(items, actor) {
   return tx(() => items.map((it, i) => {
     try { return saveItem(it, null, actor); } catch (e) { const f = friendlyError(e); if (!f) throw e; throw new AppError(`Row ${i + 1}: ${f.message}. Nothing was imported.`); }
   }));
+}
+// Supplier order import (e.g. a MobileSentrix order PDF or an MK Mobile
+// invoice PDF): match each line to a product already in the inventory by
+// supplier SKU and add the received quantity to its stock. New products are
+// NOT created — they are listed as skipped so the shop creates them by hand
+// first. Cost and price are never changed by a receipt.
+function importSupplierOrder({ order_number = '', supplier = '', lines } = {}, actor) {
+  if (!Array.isArray(lines)) throw new AppError('lines must be a list');
+  const n = String(order_number || '').trim();
+  const tag = supplier === 'mk-mobile' ? 'MK' : 'MS';
+  const ref = n ? `${tag}-${n}` : (supplier === 'mk-mobile' ? 'MK Mobile invoice' : 'MobileSentrix order');
+  return tx(() => {
+    const received = []; const skipped = [];
+    for (const line of lines) {
+      const sku = String(line.sku || '').trim();
+      const qty = num(line.qty);
+      if (!sku || !(qty > 0)) continue; // footer/total rows and blank lines
+      const name = String(line.name || '').trim();
+      // Unique devices (stock of 1, one serial) and services never take
+      // received stock: only stockable parts and products can match.
+      const item = get(`SELECT * FROM items WHERE active = 1 AND kind <> 'device' AND kind <> 'service' AND supplier_sku <> '' AND supplier_sku = ?`, sku)
+        || get(`SELECT * FROM items WHERE active = 1 AND kind <> 'device' AND kind <> 'service' AND sku = ?`, sku);
+      if (!item) { skipped.push({ name, sku, qty }); continue; }
+      const after = adjustStock({ item_id: item.id, qty, reason: 'Received', ref }, actor);
+      received.push({ item_id: item.id, name: item.name, sku, qty, stock_after: after.stock });
+    }
+    return { order_number: String(order_number || '').trim(), received, skipped };
+  });
 }
 function stockCount({ counts } = {}, actor) {
   if (!Array.isArray(counts)) throw new AppError('counts must be a list of { item_id, counted }');
@@ -917,7 +952,10 @@ function recordPayment({ invoice_id, method = 'cash', amount, reference = '' }, 
   return tx(() => {
     const inv = getInvoice(invoice_id);
     if (inv.status === 'void') throw new AppError('Invoice is void');
-    if (!['cash', 'card', 'transfer', 'store_credit', 'other'].includes(method)) throw new AppError('method must be cash, card, transfer, store_credit or other');
+    // 'debit' and 'credit' replaced 'card' at the till (lot 7): a card sale is
+    // now recorded as the debit or credit it really was. 'card' stays valid
+    // for invoices paid before that change, and for the seed data.
+    if (!['cash', 'debit', 'credit', 'card', 'transfer', 'store_credit', 'other'].includes(method)) throw new AppError('method must be cash, debit, credit, card, transfer, store_credit or other');
     const amt = money(amount ?? inv.balance);
     if (!(amt > 0)) throw new AppError('Payment amount must be greater than zero');
     if (amt > inv.balance + 0.004) throw new AppError(`Amount is more than the balance due (${inv.balance.toFixed(2)})`);
@@ -1190,7 +1228,7 @@ function dashboard() {
 }
 
 module.exports = {
-  friendlyError, importItems,
+  friendlyError, importItems, importSupplierOrder,
   AppError, getSettings, updateSettings, getTaxes, DEFAULT_SETTINGS, audit,
   searchCustomers, getCustomer, saveCustomer, addStoreCredit,
   searchItems, getItem, saveItem, deleteItem, adjustStock, stockCount, addSerials,

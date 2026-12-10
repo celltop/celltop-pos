@@ -13,6 +13,13 @@ const js = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8
 const trackJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'track.js'), 'utf8');
 const trackHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'track.html'), 'utf8');
 
+// receipt80 and doc render payment methods through payLabel (lot 7):
+// take the real definitions out of public/app.js so the extracted
+// builders render exactly what the till renders.
+const payLabelSrc = js.match(/const PAY_LABELS = \{[^}]+\};\s*const payLabel = \(m\) => [^;]+;/);
+assert.ok(payLabelSrc, 'payLabel missing from public/app.js');
+const payLabel = new Function(`${payLabelSrc[0]}; return payLabel;`)();
+
 const escStub = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const moneyStub = (n) => `$${(Number(n) || 0).toFixed(2)}`;
 const SStub = { store_name: 'CellTop', store_address: '1134-A Mont-Royal E', store_phone: '514-523-2008', store_email: '', terms: 'No refunds on parts.' };
@@ -62,13 +69,13 @@ const baseInv = {
 const unpaidInv = { ...baseInv, status: 'open', discount: 5, total: 109.98, paid: 119.98, balance: 0, overpaid: 10 };
 
 function loadReceipt80() {
-  return new Function('esc', 'money', 'dt', 'S', extractFunction(js, 'receipt80') + '; return receipt80;')(escStub, moneyStub, (s) => s || '', SStub);
+  return new Function('esc', 'money', 'dt', 'S', 'payLabel', extractFunction(js, 'receipt80') + '; return receipt80;')(escStub, moneyStub, (s) => s || '', SStub, payLabel);
 }
 
 function loadDoc() {
   const docHeadStub = (title, number) => 'TITLE:' + title + ' ' + number;
-  const build = new Function('docHead', 'esc', 'money', 'dt', 'S', 'i', 'const doc = () => `' + extractDoc(js) + '`; return doc();');
-  return (inv) => build(docHeadStub, escStub, moneyStub, (s) => s || '', SStub, inv);
+  const build = new Function('docHead', 'esc', 'money', 'dt', 'S', 'i', 'payLabel', 'const doc = () => `' + extractDoc(js) + '`; return doc();');
+  return (inv) => build(docHeadStub, escStub, moneyStub, (s) => s || '', SStub, inv, payLabel);
 }
 
 test('80mm receipt uses French customer-facing labels', () => {

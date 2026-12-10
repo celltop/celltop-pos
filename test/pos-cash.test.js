@@ -14,12 +14,14 @@ const path = require('node:path');
 
 const js = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
 
-// The cash branch, from `if (method === 'cash')` to the card branch.
+// The cash branch, from `if (method === 'cash')` to the credit branch
+// (Debit has no prompt; Credit asks for the card reference, like the old
+// Card button did before Debit/Credit replaced it at the till, lot 7).
 function extractCashBranch(src) {
   const start = src.indexOf("if (method === 'cash')");
   assert.notEqual(start, -1, 'cash branch missing from pagePOS in public/app.js');
-  const end = src.indexOf("if (method === 'card')", start);
-  assert.notEqual(end, -1, 'card branch missing after the cash branch');
+  const end = src.indexOf("if (method === 'credit')", start);
+  assert.notEqual(end, -1, 'credit branch missing after the cash branch');
   return src.slice(start, end);
 }
 
