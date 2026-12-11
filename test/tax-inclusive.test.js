@@ -369,29 +369,71 @@ function extractFunction(src, name) {
   return src.slice(start, end);
 }
 
+// Extract `const name = (...) => { ... };` — a block-bodied arrow function.
+function extractBlockArrow(src, name) {
+  const marker = 'const ' + name + ' = ';
+  const start = src.indexOf(marker);
+  assert.notEqual(start, -1, name + ' missing from public/app.js');
+  const open = src.indexOf('{', start);
+  assert.notEqual(open, -1, 'could not find the body of ' + name);
+  let depth = 0; let end = -1;
+  for (let k = open; k < src.length; k++) {
+    if (src[k] === '{') depth++;
+    if (src[k] === '}') { depth--; if (depth === 0) { end = k + 1; break; } }
+  }
+  assert.notEqual(end, -1, 'could not find the end of ' + name);
+  return src.slice(start, end + 1); // trailing ';'
+}
+
 // Extract the `const doc = () => `...`;` template inside pageInvoice.
+// The template nests other templates and block-bodied arrows inside
+// ${...}, so a regex for the first `;` would stop inside it: scan with
+// a template/code stack instead, and return the outer template's body.
 function extractDoc(src) {
-  const m = src.match(/const doc = \(\) => `([\s\S]*?)`;/);
-  assert.ok(m, 'doc() builder missing from pageInvoice in public/app.js');
-  return m[1];
+  const prefix = 'const doc = () => `';
+  const start = src.indexOf(prefix);
+  assert.notEqual(start, -1, 'doc() builder missing from pageInvoice in public/app.js');
+  let i = start + prefix.length;
+  const stack = ['tpl'];
+  while (i < src.length) {
+    const c = src[i];
+    if (c === '\\') { i += 2; continue; }
+    const top = stack[stack.length - 1];
+    if (top === 'tpl') {
+      if (c === '`') { stack.pop(); if (!stack.length) return src.slice(start + prefix.length, i); }
+      else if (c === '$' && src[i + 1] === '{') { stack.push('code'); i += 2; continue; }
+    } else if (c === '`') { stack.push('tpl'); }
+    else if (c === "'" || c === '"') {
+      // Skip a string literal inside ${...}: it may hold braces.
+      const q = c; i++;
+      while (i < src.length && src[i] !== q) { if (src[i] === '\\') i++; i++; }
+    } else if (c === '{') { stack.push('code'); }
+    else if (c === '}') { stack.pop(); }
+    i++;
+  }
+  assert.fail('could not find the end of doc()');
 }
 
 const inclInv = {
   number: 'INV-1', status: 'paid', created_at: '2026-12-08 10:00:00', customer_name: 'Ana', customer_phone: '', customer_email: '',
   ticket_number: '', warranty_days: 30, tax_inclusive: 1,
-  lines: [{ description: 'Accessoire', qty: 1, unit_price: 114.98 }],
+  lines: [{ description: 'Accessoire', qty: 1, unit_price: 114.98, taxable: 1 }],
   subtotal: 100, discount: 0,
   taxes: TAXES_BREAKDOWN,
   total: 114.98, paid: 114.98, balance: 0, overpaid: 0, payments: [{ method: 'cash', amount: 114.98, created_at: '2026-12-08 10:00:00' }],
 };
 
+// The renderers print tax-inclusive lines at their before-tax price, so
+// they need the printUnitPrice helper (and printRateSum behind it).
+const printHelpers = extractBlockArrow(js, 'printRateSum') + '\n' + extractBlockArrow(js, 'printUnitPrice') + '\n';
+
 function loadReceipt80() {
-  return new Function('esc', 'money', 'dt', 'S', 'payLabel', extractFunction(js, 'receipt80') + '; return receipt80;')(escStub, moneyStub, (s) => s || '', SStub, payLabel);
+  return new Function('esc', 'money', 'dt', 'S', 'payLabel', printHelpers + extractFunction(js, 'receipt80') + '; return receipt80;')(escStub, moneyStub, (s) => s || '', SStub, payLabel);
 }
 
 function loadDoc() {
   const docHeadStub = (title, number) => 'TITLE:' + title + ' ' + number;
-  const build = new Function('docHead', 'esc', 'money', 'dt', 'S', 'i', 'payLabel', 'const doc = () => `' + extractDoc(js) + '`; return doc();');
+  const build = new Function('docHead', 'esc', 'money', 'dt', 'S', 'i', 'payLabel', printHelpers + 'const doc = () => `' + extractDoc(js) + '`; return doc();');
   return (inv) => build(docHeadStub, escStub, moneyStub, (s) => s || '', SStub, inv, payLabel);
 }
 
@@ -409,7 +451,10 @@ test('POS has a TTC checkbox per cart line, no per-sale checkbox', () => {
   // The cart totals mirror the server: per-line extraction, same formula.
   assert.match(js, /l\.tax_inclusive/);
   assert.match(js, /\/ \(1 \+ rateSum\)/);
-  assert.match(js, /Prix taxes incluses/);
+  // The amount-less "Prix taxes incluses" note row is gone from the till
+  // totals (see invoice-print-ht-prices.test.js); the string only survives
+  // as the tooltip of the per-line TTC checkboxes.
+  assert.doesNotMatch(js, /Prix taxes incluses<\/td>/);
 });
 
 test('ticket page has a TTC checkbox per repair line', () => {
@@ -435,7 +480,7 @@ test('MCP add_part_to_ticket accepts the per-line flag', () => {
   assert.match(mcp, /tax_inclusive: z\.boolean\(\)/);
 });
 
-test('repair invoice from a ticket renders TTC lines the same way', () => {
+test('repair invoice from a ticket prints TTC lines before taxes', () => {
   const ticketInv = {
     ...mixedInv,
     ticket_number: 'T-42', warranty_days: 30,
@@ -444,25 +489,39 @@ test('repair invoice from a ticket renders TTC lines the same way', () => {
   const doc = loadDoc();
   for (const [name, render] of [['receipt80', receipt80], ['doc', doc]]) {
     const html = render(ticketInv);
-    assert.match(html, /Accessoire \(TTC\)/, name + ': inclusive repair line not marked TTC');
-    assert.doesNotMatch(html, /Coque \(TTC\)/, name + ': exclusive repair line wrongly marked TTC');
-    assert.match(html, /Prix taxes incluses/, name + ': missing note on a mixed repair invoice');
+    assert.doesNotMatch(html, /\(TTC\)/, name + ': (TTC) mark must be gone from printed lines');
+    assert.doesNotMatch(html, /Prix taxes incluses/, name + ': note row must be gone');
+    assert.match(html, /\$100\.00/, name + ': inclusive repair line must print its before-tax price');
     assert.match(html, /T-42/, name + ': ticket number missing');
   }
 });
 
-test('80mm receipt and A4 invoice show "Prix taxes incluses" only when flagged', () => {
+test('80mm receipt and A4 invoice print TTC lines before taxes, no note', () => {
   const receipt80 = loadReceipt80();
   const doc = loadDoc();
+  // The line row, per renderer: the total is $114.98 too, so the TTC
+  // price must be checked on the line itself, not the whole document.
+  const line = {
+    receipt80: [/1 × \$100\.00/, /1 × \$114\.98/],
+    doc: [
+      /Accessoire<\/td><td style="text-align:right">1<\/td><td style="text-align:right">\$100\.00<\/td>/,
+      /Accessoire<\/td><td style="text-align:right">1<\/td><td style="text-align:right">\$114\.98<\/td>/,
+    ],
+  };
   for (const [name, render] of [['receipt80', receipt80], ['doc', doc]]) {
     const html = render(inclInv);
-    assert.match(html, /Prix taxes incluses/, name + ': missing mention on a tax-inclusive invoice');
-    assert.match(html, /\$114\.98/, name + ': line keeps the price as entered (taxes incluses)');
-    assert.match(html, /\$100\.00/, name + ': subtotal is the extracted pre-tax base');
+    assert.doesNotMatch(html, /Prix taxes incluses/, name + ': note row must be gone');
+    assert.doesNotMatch(html, /\(TTC\)/, name + ': (TTC) mark must be gone');
+    assert.match(html, line[name][0], name + ': line must print the extracted pre-tax price');
+    assert.doesNotMatch(html, line[name][1], name + ': line must not keep the TTC price as entered');
     assert.match(html, /TPS \(5%\)/);
     assert.match(html, /TVQ \(9\.975%\)/);
+    // The same invoice with the flag off is a plain tax-exclusive one:
+    // the line prints as entered, still with no note and no mark.
     const plain = render({ ...inclInv, tax_inclusive: 0 });
-    assert.doesNotMatch(plain, /Prix taxes incluses/, name + ': mention shown on a tax-exclusive invoice');
+    assert.doesNotMatch(plain, /Prix taxes incluses/, name + ': note shown on a tax-exclusive invoice');
+    assert.doesNotMatch(plain, /\(TTC\)/, name + ': mark shown on a tax-exclusive invoice');
+    assert.match(plain, line[name][1], name + ': exclusive line prints its price as entered');
   }
 });
 
@@ -470,8 +529,8 @@ const mixedInv = {
   ...inclInv,
   tax_inclusive: 1,
   lines: [
-    { description: 'Accessoire', qty: 1, unit_price: 114.98, tax_inclusive: 1 },
-    { description: 'Coque', qty: 1, unit_price: 100, tax_inclusive: 0 },
+    { description: 'Accessoire', qty: 1, unit_price: 114.98, taxable: 1, tax_inclusive: 1 },
+    { description: 'Coque', qty: 1, unit_price: 100, taxable: 1, tax_inclusive: 0 },
   ],
   subtotal: 200, discount: 0,
   taxes: [{ name: 'TPS', rate: 5, amount: 10 }, { name: 'TVQ', rate: 9.975, amount: 19.95 }],
@@ -479,28 +538,33 @@ const mixedInv = {
   payments: [{ method: 'cash', amount: 229.96, created_at: '2026-12-08 10:00:00' }],
 };
 
-test('mixed invoice marks only its inclusive lines TTC, note when any line is TTC', () => {
+test('mixed invoice prints only its inclusive lines before taxes, no note', () => {
   const receipt80 = loadReceipt80();
   const doc = loadDoc();
   for (const [name, render] of [['receipt80', receipt80], ['doc', doc]]) {
     const html = render(mixedInv);
-    assert.match(html, /Accessoire \(TTC\)/, name + ': inclusive line not marked TTC');
-    assert.doesNotMatch(html, /Coque \(TTC\)/, name + ': exclusive line wrongly marked TTC');
-    assert.match(html, /Prix taxes incluses/, name + ': missing note on a mixed invoice');
+    assert.doesNotMatch(html, /\(TTC\)/, name + ': (TTC) mark must be gone');
+    assert.doesNotMatch(html, /Prix taxes incluses/, name + ': note row must be gone');
+    assert.doesNotMatch(html, /\$114\.98/, name + ': inclusive line must not keep its TTC price');
+    assert.match(html, /\$100\.00/, name + ': inclusive line prints 100.00, exclusive line prints 100.00');
     assert.match(html, /\$229\.96/, name + ': total must stay the price paid');
   }
-  // No inclusive line at all: no TTC mark, no note — even with the
-  // invoice flag off and lines unflagged.
+  // No inclusive line at all: both lines print as entered, no TTC mark,
+  // no note — even with the invoice flag off and lines unflagged.
   const plainInv = { ...mixedInv, tax_inclusive: 0, lines: mixedInv.lines.map((l) => ({ ...l, tax_inclusive: 0 })) };
   for (const [name, render] of [['receipt80', receipt80], ['doc', doc]]) {
     const html = render(plainInv);
     assert.doesNotMatch(html, /\(TTC\)/, name + ': TTC mark shown with no inclusive line');
     assert.doesNotMatch(html, /Prix taxes incluses/, name + ': note shown with no inclusive line');
+    assert.match(html, /\$114\.98/, name + ': exclusive Accessoire prints as entered');
   }
-  // The note also follows the per-line flags alone (invoice flag off):
-  // a re-read invoice whose flag was never set still shows it.
+  // The extraction also follows the per-line flags alone (invoice flag
+  // off): a re-read invoice whose flag was never set still extracts its
+  // flagged lines, with no note.
   const linesOnly = { ...mixedInv, tax_inclusive: 0 };
   for (const [name, render] of [['receipt80', receipt80], ['doc', doc]]) {
-    assert.match(render(linesOnly), /Prix taxes incluses/, name + ': note missing when only lines are flagged');
+    const html = render(linesOnly);
+    assert.doesNotMatch(html, /\$114\.98/, name + ': flagged line must still extract with the invoice flag off');
+    assert.doesNotMatch(html, /Prix taxes incluses/, name + ': note shown when only lines are flagged');
   }
 });

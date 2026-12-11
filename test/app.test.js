@@ -336,13 +336,27 @@ test('80mm thermal receipt renders the invoice with both taxes', () => {
   const escStub = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const moneyStub = (n) => `$${(Number(n) || 0).toFixed(2)}`;
   const SStub = { store_name: 'CellTop', store_address: '1134-A Mont-Royal E', store_phone: '514-523-2008', store_email: '', terms: 'No refunds on parts.' };
+  // receipt80 prints tax-inclusive lines at their before-tax price, so it
+  // needs the printUnitPrice helper (and printRateSum behind it) in scope.
+  const blockArrow = (name) => {
+    const marker = 'const ' + name + ' = ';
+    const s0 = js.indexOf(marker); assert.notEqual(s0, -1, name + ' missing from public/app.js');
+    const open = js.indexOf('{', s0); let d = 0; let e = -1;
+    for (let k = open; k < js.length; k++) {
+      if (js[k] === '{') d++;
+      if (js[k] === '}') { d--; if (d === 0) { e = k + 1; break; } }
+    }
+    assert.notEqual(e, -1, 'could not find the end of ' + name);
+    return js.slice(s0, e + 1);
+  };
+  const helpers = blockArrow('printRateSum') + '\n' + blockArrow('printUnitPrice') + '\n';
   // receipt80 renders payment methods through payLabel (lot 7): take the
   // real definitions out of public/app.js so the extracted builder renders
   // exactly what the till renders.
   const payLabelSrc = js.match(/const PAY_LABELS = \{[^}]+\};\s*const payLabel = \(m\) => [^;]+;/);
   assert.ok(payLabelSrc, 'payLabel missing from public/app.js');
   const payLabel = new Function(`${payLabelSrc[0]}; return payLabel;`)();
-  const receipt80 = new Function('esc', 'money', 'dt', 'S', 'payLabel', js.slice(start, end) + '; return receipt80;')(escStub, moneyStub, (s) => s || '', SStub, payLabel);
+  const receipt80 = new Function('esc', 'money', 'dt', 'S', 'payLabel', helpers + js.slice(start, end) + '; return receipt80;')(escStub, moneyStub, (s) => s || '', SStub, payLabel);
   const inv = {
     number: 'INV-1', status: 'paid', created_at: '2026-12-07 10:00:00', customer_name: 'Ana', customer_phone: '', customer_email: '',
     ticket_number: 'T-1', warranty_days: 30,

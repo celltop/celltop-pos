@@ -255,10 +255,18 @@ function searchItems({ q = '', kind = '', category = '', low = false, limit = 20
   // scanning types the serial into the search box, and the lookup runs
   // against this list — exactly like a barcode today. Devices are few,
   // so one extra query for the whole list is cheap.
+  // The serials lookup is chunked: one IN (...) per 50 ids. A single
+  // list-wide IN breaks once the shop holds just over a hundred items —
+  // Cloudflare's SQLite caps bound variables well below the list size,
+  // and the whole GET /items (till + Inventory) 500s. Chunking keeps
+  // every statement small no matter how large the catalogue grows.
   if (rows.length) {
     const byId = {};
-    all(`SELECT item_id, serial FROM serials WHERE item_id IN (${rows.map(() => '?').join(',')})`, ...rows.map((r) => r.id))
-      .forEach((s) => (byId[s.item_id] = byId[s.item_id] || []).push(s.serial));
+    for (let i = 0; i < rows.length; i += 50) {
+      const chunk = rows.slice(i, i + 50);
+      all(`SELECT item_id, serial FROM serials WHERE item_id IN (${chunk.map(() => '?').join(',')})`, ...chunk.map((r) => r.id))
+        .forEach((s) => (byId[s.item_id] = byId[s.item_id] || []).push(s.serial));
+    }
     rows.forEach((r) => { if (byId[r.id]) r.serials = byId[r.id]; });
   }
   return rows;

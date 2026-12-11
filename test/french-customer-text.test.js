@@ -37,13 +37,49 @@ function extractFunction(src, name) {
   return src.slice(start, end);
 }
 
+// Extract `const name = (...) => { ... };` — a block-bodied arrow function.
+function extractBlockArrow(src, name) {
+  const marker = 'const ' + name + ' = ';
+  const start = src.indexOf(marker);
+  assert.notEqual(start, -1, name + ' missing from public/app.js');
+  const open = src.indexOf('{', start);
+  assert.notEqual(open, -1, 'could not find the body of ' + name);
+  let depth = 0; let end = -1;
+  for (let k = open; k < src.length; k++) {
+    if (src[k] === '{') depth++;
+    if (src[k] === '}') { depth--; if (depth === 0) { end = k + 1; break; } }
+  }
+  assert.notEqual(end, -1, 'could not find the end of ' + name);
+  return src.slice(start, end + 1); // trailing ';'
+}
+
 // Extract the `const doc = () => `...`;` template inside pageInvoice.
-// The first backtick followed by `;` ends the outer template: nested
-// templates inside ${...} never end with a semicolon.
+// The template nests other templates and block-bodied arrows inside
+// ${...}, so a regex for the first `;` would stop inside it: scan with
+// a template/code stack instead, and return the outer template's body.
 function extractDoc(src) {
-  const m = src.match(/const doc = \(\) => `([\s\S]*?)`;/);
-  assert.ok(m, 'doc() builder missing from pageInvoice in public/app.js');
-  return m[1];
+  const prefix = 'const doc = () => `';
+  const start = src.indexOf(prefix);
+  assert.notEqual(start, -1, 'doc() builder missing from pageInvoice in public/app.js');
+  let i = start + prefix.length;
+  const stack = ['tpl'];
+  while (i < src.length) {
+    const c = src[i];
+    if (c === '\\') { i += 2; continue; }
+    const top = stack[stack.length - 1];
+    if (top === 'tpl') {
+      if (c === '`') { stack.pop(); if (!stack.length) return src.slice(start + prefix.length, i); }
+      else if (c === '$' && src[i + 1] === '{') { stack.push('code'); i += 2; continue; }
+    } else if (c === '`') { stack.push('tpl'); }
+    else if (c === "'" || c === '"') {
+      // Skip a string literal inside ${...}: it may hold braces.
+      const q = c; i++;
+      while (i < src.length && src[i] !== q) { if (src[i] === '\\') i++; i++; }
+    } else if (c === '{') { stack.push('code'); }
+    else if (c === '}') { stack.pop(); }
+    i++;
+  }
+  assert.fail('could not find the end of doc()');
 }
 
 // Extract a one-statement onclick handler: from `marker` to the first
@@ -68,13 +104,17 @@ const baseInv = {
 // and overpayment lines are rendered too.
 const unpaidInv = { ...baseInv, status: 'open', discount: 5, total: 109.98, paid: 119.98, balance: 0, overpaid: 10 };
 
+// The renderers print tax-inclusive lines at their before-tax price, so
+// they need the printUnitPrice helper (and printRateSum behind it).
+const printHelpers = extractBlockArrow(js, 'printRateSum') + '\n' + extractBlockArrow(js, 'printUnitPrice') + '\n';
+
 function loadReceipt80() {
-  return new Function('esc', 'money', 'dt', 'S', 'payLabel', extractFunction(js, 'receipt80') + '; return receipt80;')(escStub, moneyStub, (s) => s || '', SStub, payLabel);
+  return new Function('esc', 'money', 'dt', 'S', 'payLabel', printHelpers + extractFunction(js, 'receipt80') + '; return receipt80;')(escStub, moneyStub, (s) => s || '', SStub, payLabel);
 }
 
 function loadDoc() {
   const docHeadStub = (title, number) => 'TITLE:' + title + ' ' + number;
-  const build = new Function('docHead', 'esc', 'money', 'dt', 'S', 'i', 'payLabel', 'const doc = () => `' + extractDoc(js) + '`; return doc();');
+  const build = new Function('docHead', 'esc', 'money', 'dt', 'S', 'i', 'payLabel', printHelpers + 'const doc = () => `' + extractDoc(js) + '`; return doc();');
   return (inv) => build(docHeadStub, escStub, moneyStub, (s) => s || '', SStub, inv, payLabel);
 }
 
