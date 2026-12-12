@@ -40,8 +40,10 @@ function extractStatement(src, name) {
 }
 
 const invJs = extractFunction(js, 'pageInventory');
-const { invCategories } = new Function(
-  extractStatement(invJs, 'invCategories') + '\nreturn { invCategories };',
+// The dropdown values helper was generalized (2026-12-11) to serve both
+// the Category and the Supplier dropdowns: invValues(list, key).
+const { invValues } = new Function(
+  extractStatement(invJs, 'invValues') + '\nreturn { invValues };',
 )();
 
 const items = [
@@ -54,11 +56,16 @@ const items = [
   { name: 'Mystery part', category: '   ' },
 ];
 
-test('invCategories: unique, trimmed, sorted, no empty category', () => {
-  assert.deepEqual(invCategories(items), ['Cables', 'Cases', 'Téléphone', 'Tempered Glass']);
-  assert.deepEqual(invCategories([]), []);
-  assert.deepEqual(invCategories([{ category: 'Cables' }]), ['Cables']);
-  assert.deepEqual(invCategories([{ name: 'x' }, { category: 'Cables' }]), ['Cables']);
+test('invValues: unique, trimmed, sorted, no empty value', () => {
+  assert.deepEqual(invValues(items, 'category'), ['Cables', 'Cases', 'Téléphone', 'Tempered Glass']);
+  assert.deepEqual(invValues([], 'category'), []);
+  assert.deepEqual(invValues([{ category: 'Cables' }], 'category'), ['Cables']);
+  assert.deepEqual(invValues([{ name: 'x' }, { category: 'Cables' }], 'category'), ['Cables']);
+  // Same derivation for suppliers (2026-12-11).
+  assert.deepEqual(
+    invValues([{ supplier: 'MobileSentrix' }, { supplier: ' MK Mobile ' }, { supplier: 'MobileSentrix' }, { supplier: '' }, {}], 'supplier'),
+    ['MK Mobile', 'MobileSentrix'],
+  );
 });
 
 test('pageInventory renders a Category filter next to the kind filter', () => {
@@ -67,10 +74,21 @@ test('pageInventory renders a Category filter next to the kind filter', () => {
   assert.match(invJs, /sel\('category', \[\['', 'All categories'\]\], ''\)/);
   // Options come from the items themselves (fetched once, so the dropdown
   // does not shrink when a filter is applied), via the same derivation.
-  assert.match(invJs, /const cats = await GET\('\/items\?limit=200'\);/);
-  assert.match(invJs, /invCategories\(cats\)\.map\(\(c\) => \[c, c\]\)/);
+  // The fetch covers the whole inventory (limit 5000 since 2026-12-11, so
+  // the dropdowns stay complete as the shop passes 200 items).
+  assert.match(invJs, /const all = await GET\('\/items\?limit=5000'\);/);
+  assert.match(invJs, /invValues\(all, 'category'\)\.map\(\(c\) => \[c, c\]\)/);
   // Changing it reloads the list.
   assert.match(invJs, /catSel\.onchange = load;/);
+});
+
+test('pageInventory renders a Supplier filter next to the Category filter', () => {
+  // Added 2026-12-11 so "Low stock only" can be narrowed to one supplier
+  // when placing an order.
+  assert.match(invJs, /sel\('supplier', \[\['', 'All suppliers'\]\], ''\)/);
+  assert.match(invJs, /invValues\(all, 'supplier'\)\.map\(\(s\) => \[s, s\]\)/);
+  assert.match(invJs, /supSel\.onchange = load;/);
+  assert.match(invJs, /supplier: supSel\.value/);
 });
 
 test('pageInventory sends the category to the server and groups the rows', () => {

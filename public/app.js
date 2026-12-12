@@ -68,7 +68,18 @@ const field = (label, input) => `<div class="field"><label>${esc(label)}</label>
 const inp = (name, value = '', attrs = '') => `<input name="${name}" value="${esc(value)}" ${attrs}>`;
 const sel = (name, opts, value) => `<select name="${name}">${opts.map((o) => { const [v, l] = Array.isArray(o) ? o : [o, o]; return `<option value="${esc(v)}" ${String(v) === String(value ?? '') ? 'selected' : ''}>${esc(l)}</option>`; }).join('')}</select>`;
 const dur = (min) => { const m = Math.round(min || 0); return m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`; };
-const repairTypeSel = (value = '') => sel('repair_type', [['', '— choose —'], ...(S.repair_types || []).map((x) => [x, x]), ...(value && !(S.repair_types || []).includes(value) ? [[value, value]] : [])], value);
+// Repair types are multi-select (screen + battery on one ticket):
+// checkboxes, not a dropdown. A type stored on the ticket but since
+// removed from Settings still shows, checked, so editing keeps it.
+const ticketRepairTypes = (t) => (Array.isArray(t?.repair_types) ? t.repair_types : t?.repair_type ? [t.repair_type] : []);
+const repairTypeChecks = (selected = []) => {
+  const opts = [...(S.repair_types || []), ...selected.filter((x) => !(S.repair_types || []).includes(x))];
+  return opts.length
+    ? `<div class="checks">${opts.map((x) => `<label class="check"><input type="checkbox" data-repair-type value="${esc(x)}" ${selected.includes(x) ? 'checked' : ''}> ${esc(x)}</label>`).join('')}</div>`
+    : '<div class="muted small">No repair types configured (Settings → Tickets).</div>';
+};
+const readRepairTypes = (root) => $$('[data-repair-type]:checked', root).map((x) => x.value);
+const repairTypePills = (t) => ticketRepairTypes(t).map((x) => `<span class="pill brand">${esc(x)}</span>`).join(' ');
 const customInputs = (values = {}) => (S.ticket_custom_fields || []).map((k, i) => field(k, `<input data-custom="${esc(k)}" value="${esc(values[k] || '')}">`)).join('');
 const readCustom = (root) => Object.fromEntries($$('[data-custom]', root).map((x) => [x.dataset.custom, x.value.trim()]).filter(([, v]) => v));
 const PAY_METHODS = [['cash', 'Cash'], ['debit', 'Debit'], ['credit', 'Credit'], ['transfer', 'Bank transfer'], ['other', 'Other']];
@@ -91,6 +102,21 @@ function printHTML(html, cls = '') {
   if (!p) { p = document.createElement('div'); p.id = 'print-area'; document.body.appendChild(p); }
   p.className = cls; p.innerHTML = html;
   setTimeout(() => window.print(), 50);
+}
+// 40 x 30 mm price label for a device for sale, laid out like the shop's
+// hand-made ones: model big, storage + battery, IMEI barcode (scannable
+// at the register to add the phone to the cart), price big.
+function deviceLabel(i) {
+  const serial = (i.serials.find((s) => s.status !== 'sold') || i.serials[0] || {}).serial || '';
+  const model = i.model || i.name || '';
+  const sub = [i.storage, i.battery_pct === null || i.battery_pct === undefined ? '' : `${i.battery_pct}%`].filter(Boolean).join('  ');
+  const modelSize = model.length > 18 ? 9 : model.length > 15 ? 10.5 : model.length > 12 ? 12.5 : 15;
+  return `<div class="devlabel">
+    <div class="dl-model" style="font-size:${modelSize}pt">${esc(model)}</div>
+    ${sub ? `<div class="dl-sub">${esc(sub)}</div>` : ''}
+    ${serial ? `<div class="dl-bar">${code128SVG(serial)}</div><div class="dl-serial">${esc(serial)}</div>` : ''}
+    <div class="dl-price">${money(i.price)}</div>
+  </div>`;
 }
 
 // ------------------------------------------------------------------ boot & auth
@@ -183,11 +209,12 @@ const pageTop = (title, actions = '') => `<div class="top"><div class="row"><but
 async function pageDashboard(el) {
   const x = await GET('/dashboard');
   el.innerHTML = pageTop('Dashboard', `<a class="btn primary" href="#/tickets/new">+ New ticket</a><a class="btn" href="#/pos">New sale</a>`) + `
-  <div class="grid g4">
+  <div class="grid g5">
     <div class="card stat"><div class="n">${x.open_tickets}</div><div class="l">Open tickets</div></div>
     <div class="card stat ${x.overdue ? 'alert' : ''}"><div class="n">${x.overdue}</div><div class="l">Overdue</div></div>
     <div class="card stat"><div class="n">${x.ready_for_pickup}</div><div class="l">Ready for pickup</div></div>
     <div class="card stat"><div class="n">${money(x.today_revenue)}</div><div class="l">Sales today</div></div>
+    <div class="card stat"><div class="n">${money(x.today_received)}</div><div class="l">Received today</div></div>
   </div>
   <div class="split" style="margin-top:14px">
     <div class="card"><h2>Open repairs</h2>${ticketTable(x.recent)}<div style="margin-top:8px"><a href="#/tickets">All tickets →</a></div></div>
@@ -205,7 +232,7 @@ function ticketTable(rows) {
   if (!rows.length) return '<div class="empty">No tickets.</div>';
   return `<div class="table-wrap"><table><tr><th>Ticket</th><th>Customer</th><th>Device</th><th>Status</th><th>Due</th><th>Tech</th></tr>
     ${rows.map((t) => `<tr class="click ${t.overdue ? 'overdue' : ''}" data-href="#/tickets/${t.id}"><td class="mono">${esc(t.number)}</td><td>${esc(t.customer_name)}<div class="small muted">${esc(t.customer_phone)}</div></td>
-      <td>${esc([t.brand, t.model].join(' ').trim() || t.device_type)}<div class="small muted">${esc((t.issue || '').slice(0, 60))}</div></td><td>${statusPill(t.status)}</td>
+      <td>${esc([t.brand, t.model].join(' ').trim() || t.device_type)}<div class="small muted">${esc((t.issue || '').slice(0, 60))}</div>${ticketRepairTypes(t).length ? `<div>${repairTypePills(t)}</div>` : ''}</td><td>${statusPill(t.status)}</td>
       <td>${t.overdue ? `<span class="pill bad">${d(t.due_date)}</span>` : d(t.due_date)}</td><td>${esc(t.assigned_name || '')}</td></tr>`).join('')}</table></div>`;
 }
 const bindRows = (el) => $$('tr[data-href]', el).forEach((tr) => (tr.onclick = () => (location.hash = tr.dataset.href)));
@@ -241,7 +268,7 @@ function kanban(rows) {
   const statuses = S.ticket_statuses.filter((s) => !S.closed_statuses.includes(s) || rows.some((r) => r.status === s));
   return `<div class="kanban">${statuses.map((s) => { const list = rows.filter((r) => r.status === s); return `<div class="lane" data-status="${esc(s)}"><h3><span>${esc(s)}</span><span>${list.length}</span></h3>
     ${list.map((t) => `<div class="kcard ${t.overdue ? 'overdue' : ''}" draggable="true" data-id="${t.id}"><div class="row" style="justify-content:space-between"><a class="mono" href="#/tickets/${t.id}">${esc(t.number)}</a><span class="small muted">${d(t.due_date)}</span></div>
-      <div><b>${esc([t.brand, t.model].join(' ').trim())}</b></div><div class="small muted">${esc(t.customer_name)} · ${esc((t.issue || '').slice(0, 40))}</div></div>`).join('')}</div>`; }).join('')}</div>`;
+      <div><b>${esc([t.brand, t.model].join(' ').trim())}</b></div><div class="small muted">${esc(t.customer_name)} · ${esc((t.issue || '').slice(0, 40))}</div>${ticketRepairTypes(t).length ? `<div>${repairTypePills(t)}</div>` : ''}</div>`).join('')}</div>`; }).join('')}</div>`;
 }
 function bindKanban(reload) {
   $$('.kcard').forEach((c) => (c.ondragstart = (e) => e.dataTransfer.setData('text', c.dataset.id)));
@@ -293,7 +320,7 @@ async function pageNewTicket(el) {
     <div class="card"><h2>Pre-repair checklist</h2><div class="checks">${S.checklist.map((c, i) => `<label class="check"><input type="checkbox" name="chk_${i}"> ${esc(c)}</label>`).join('')}</div></div>
   </div><div class="grid">
     <div class="card"><h2>Job</h2>
-      ${field('Repair type', repairTypeSel())}
+      ${field('Repair types (tick all that apply)', repairTypeChecks())}
       ${field('Estimate', inp('estimate', '', 'type="number" step="0.01" min="0"'))}
       <div class="grid g2">${field('Deposit taken', inp('deposit', '', 'type="number" step="0.01" min="0" placeholder="0.00"'))}${field('Paid by', sel('deposit_method', PAY_METHODS, 'cash'))}</div>
       ${field('Due date', inp('due_date', localDate(new Date(), 1), 'type="date"'))}
@@ -312,7 +339,9 @@ async function pageNewTicket(el) {
     if (!p) { const f = $('#tf'); delete f.dataset.price; delete f.dataset.priceItem; delete f.dataset.priceDesc; return; }
     const f = $('#tf'); f.brand.value = p.brand; f.model.value = p.model; f.estimate.value = p.price; f.warranty_days.value = p.warranty_days;
     const rt = (S.repair_types || []).find((x) => x.toLowerCase() === p.repair.toLowerCase()) || (S.repair_types || []).find((x) => p.repair.toLowerCase().includes(x.toLowerCase().split(' ')[0]));
-    if (rt) f.repair_type.value = rt;
+    // Tick the quick-picked type without unticking any the shop already
+    // chose (e.g. battery ticked by hand, then screen from the price list).
+    if (rt) { const box = $$('[data-repair-type]', f).find((x) => x.value === rt); if (box) box.checked = true; }
     if (!f.issue.value) f.issue.value = p.repair; f.dataset.priceItem = p.item_id || ''; f.dataset.priceDesc = `${p.repair} – ${p.brand} ${p.model}`; f.dataset.price = p.price;
   };
   $('#tf').onsubmit = act(async (e) => {
@@ -322,7 +351,7 @@ async function pageNewTicket(el) {
     const items = e.target.dataset.price ? [{ description: e.target.dataset.priceDesc, unit_price: Number(e.target.dataset.price), kind: 'labor' }] : [];
     // If the price-list entry is linked to a part, reserve it; the repair price covers part + labor.
     if (e.target.dataset.priceItem) items[0] = { item_id: Number(e.target.dataset.priceItem), description: e.target.dataset.priceDesc, unit_price: Number(e.target.dataset.price) };
-    const t = await POST('/tickets', { customer_id: customer.id, device_type: f.device_type, brand: f.brand, model: f.model, serial: f.serial, passcode: f.passcode, priority: f.priority, issue: f.issue, estimate: f.estimate || 0, due_date: f.due_date, assigned_to: f.assigned_to ? Number(f.assigned_to) : null, warranty_days: f.warranty_days, pre_checklist, items, repair_type: f.repair_type, custom: readCustom(e.target), deposit: f.deposit ? { amount: f.deposit, method: f.deposit_method } : null });
+    const t = await POST('/tickets', { customer_id: customer.id, device_type: f.device_type, brand: f.brand, model: f.model, serial: f.serial, passcode: f.passcode, priority: f.priority, issue: f.issue, estimate: f.estimate || 0, due_date: f.due_date, assigned_to: f.assigned_to ? Number(f.assigned_to) : null, warranty_days: f.warranty_days, pre_checklist, items, repair_types: readRepairTypes(e.target), custom: readCustom(e.target), deposit: f.deposit ? { amount: f.deposit, method: f.deposit_method } : null });
     toast('Ticket ' + t.number + ' created');
     location.hash = '#/tickets/' + t.id;
   });
@@ -339,7 +368,7 @@ async function pageTicket(el, id) {
     <div class="card"><div class="row" style="justify-content:space-between;align-items:flex-start"><div>
       <h2>${esc([t.brand, t.model].join(' ').trim() || t.device_type)}</h2><div class="muted">${esc(t.device_type)} · IMEI/Serial <span class="mono">${esc(t.serial || '—')}</span>${t.passcode ? ` · Passcode <span class="mono">${esc(t.passcode)}</span>` : ''}</div>
       <p>${esc(t.issue)}</p>
-      ${t.repair_type ? `<span class="pill brand">${esc(t.repair_type)}</span> ` : ''}${Object.entries(t.custom || {}).map(([k, v]) => `<span class="pill">${esc(k)}: ${esc(v)}</span>`).join(' ')}</div><button class="btn sm" id="edit">Edit</button></div>
+      ${repairTypePills(t)}${ticketRepairTypes(t).length ? ' ' : ''}${Object.entries(t.custom || {}).map(([k, v]) => `<span class="pill">${esc(k)}: ${esc(v)}</span>`).join(' ')}</div><button class="btn sm" id="edit">Edit</button></div>
       <h3>Pre-repair check</h3><div>${chk(t.pre_checklist)}</div>
       <h3 style="margin-top:10px">Post-repair check</h3><div>${chk(t.post_checklist)} <button class="btn sm" id="post">Record</button></div>
     </div>
@@ -389,8 +418,8 @@ async function pageTicket(el, id) {
     $('#pf', m).onsubmit = act(async (e) => { const f = form(e.target); const post_checklist = {}; S.checklist.forEach((c, i) => (post_checklist[c] = f['c' + i])); await PUT('/tickets/' + t.id, { post_checklist }); closeModal(); reload(); });
   };
   $('#edit').onclick = () => {
-    const m = modal(`<h2>Edit device</h2><form id="ef"><div class="grid g2">${field('Brand', inp('brand', t.brand))}${field('Model', inp('model', t.model))}${field('IMEI / Serial', inp('serial', t.serial))}${field('Passcode', inp('passcode', t.passcode))}${field('Estimate', inp('estimate', t.estimate, 'type="number" step="0.01"'))}${field('Priority', sel('priority', ['low', 'normal', 'high', 'urgent'], t.priority))}${field('Repair type', repairTypeSel(t.repair_type))}${customInputs(t.custom)}</div>${field('Issue', `<textarea name="issue">${esc(t.issue)}</textarea>`)}<button class="btn primary">Save</button></form>`);
-    $('#ef', m).onsubmit = act(async (e) => { const f = form(e.target); await PUT('/tickets/' + t.id, { ...f, custom: { ...(t.custom || {}), ...readCustom(e.target) } }); closeModal(); reload(); });
+    const m = modal(`<h2>Edit device</h2><form id="ef"><div class="grid g2">${field('Brand', inp('brand', t.brand))}${field('Model', inp('model', t.model))}${field('IMEI / Serial', inp('serial', t.serial))}${field('Passcode', inp('passcode', t.passcode))}${field('Estimate', inp('estimate', t.estimate, 'type="number" step="0.01"'))}${field('Priority', sel('priority', ['low', 'normal', 'high', 'urgent'], t.priority))}${customInputs(t.custom)}</div>${field('Repair types (tick all that apply)', repairTypeChecks(ticketRepairTypes(t)))}${field('Issue', `<textarea name="issue">${esc(t.issue)}</textarea>`)}<button class="btn primary">Save</button></form>`);
+    $('#ef', m).onsubmit = act(async (e) => { const f = form(e.target); await PUT('/tickets/' + t.id, { ...f, repair_types: readRepairTypes(e.target), custom: { ...(t.custom || {}), ...readCustom(e.target) } }); closeModal(); reload(); });
   };
   if ($('#tstart')) $('#tstart').onclick = act(async () => { await POST(`/tickets/${t.id}/timer/start`); ME.running_timer = { ticket_id: t.id, number: t.number }; drawTimerBadge(); reload(); });
   if ($('#tstop')) $('#tstop').onclick = act(async () => { await POST(`/tickets/${t.id}/timer/stop`); ME.running_timer = null; drawTimerBadge(); reload(); });
@@ -460,16 +489,20 @@ async function pageCustomer(el, id) {
 // ------------------------------------------------------------------ inventory
 async function pageInventory(el) {
   el.innerHTML = pageTop('Inventory', `${isRole('manager') ? '<button class="btn" id="imp">Import CSV</button><button class="btn" id="count">Stock count</button><button class="btn" id="newdev">+ New device</button><button class="btn primary" id="new">+ New item</button>' : ''}`) + `
-    <div class="card"><div class="row"><input class="grow" id="q" placeholder="Search name, SKU, barcode (scanners work here)…" autofocus>${sel('kind', [['', 'All types'], ['part', 'Parts'], ['product', 'Products'], ['device', 'Devices'], ['service', 'Services']], '')}${sel('category', [['', 'All categories']], '')}<label class="check"><input type="checkbox" id="low"> Low stock only</label></div><div id="res" style="margin-top:10px"></div></div>`;
-  // Categories come from the items themselves (free-text field, like the
-  // till): the distinct non-empty values, sorted. The list is fetched once
-  // so the dropdown does not shrink when a filter is applied.
-  const invCategories = (list) => [...new Set(list.map((x) => (x.category || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+    <div class="card"><div class="row"><input class="grow" id="q" placeholder="Search name, SKU, barcode (scanners work here)…" autofocus>${sel('kind', [['', 'All types'], ['part', 'Parts'], ['product', 'Products'], ['device', 'Devices'], ['service', 'Services']], '')}${sel('category', [['', 'All categories']], '')}${sel('supplier', [['', 'All suppliers']], '')}<label class="check"><input type="checkbox" id="low"> Low stock only</label></div><div id="res" style="margin-top:10px"></div></div>`;
+  // Categories and suppliers come from the items themselves (free-text
+  // fields, like the till): the distinct non-empty values, sorted. The
+  // list is fetched once so the dropdowns do not shrink when a filter is
+  // applied. The supplier filter pairs with "Low stock only" so the shop
+  // can list one supplier's low stock and place that order.
+  const invValues = (list, key) => [...new Set(list.map((x) => (x[key] || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
   const catSel = $('[name=category]', el);
-  const cats = await GET('/items?limit=200');
-  catSel.innerHTML = [['', 'All categories'], ...invCategories(cats).map((c) => [c, c])].map(([v, l]) => `<option value="${esc(v)}"${v === '' ? ' selected' : ''}>${esc(l)}</option>`).join('');
+  const supSel = $('[name=supplier]', el);
+  const all = await GET('/items?limit=5000');
+  catSel.innerHTML = [['', 'All categories'], ...invValues(all, 'category').map((c) => [c, c])].map(([v, l]) => `<option value="${esc(v)}"${v === '' ? ' selected' : ''}>${esc(l)}</option>`).join('');
+  supSel.innerHTML = [['', 'All suppliers'], ...invValues(all, 'supplier').map((s) => [s, s])].map(([v, l]) => `<option value="${esc(v)}"${v === '' ? ' selected' : ''}>${esc(l)}</option>`).join('');
   const load = async () => {
-    const qs = new URLSearchParams({ q: $('#q').value, kind: $('[name=kind]', el).value, category: catSel.value, low: $('#low').checked ? '1' : '' });
+    const qs = new URLSearchParams({ q: $('#q').value, kind: $('[name=kind]', el).value, category: catSel.value, supplier: supSel.value, low: $('#low').checked ? '1' : '' });
     const rows = await GET('/items?' + qs);
     // Rows arrive grouped by category (server order): a header row opens
     // each group, and items with no category file under "Sans catégorie".
@@ -479,14 +512,14 @@ async function pageInventory(el) {
       const head = cat === lastCat ? '' : `<tr class="group"><td colspan="6">${esc(cat || 'Sans catégorie')}</td></tr>`;
       lastCat = cat;
       return head + `<tr class="click" data-href="#/inventory/${i.id}"><td>${esc(i.name)}<div class="small muted mono">${esc(i.sku)}</div></td><td>${esc(i.category)}</td><td>${esc(i.supplier)}</td><td class="right">${money(i.cost)}</td><td class="right">${money(i.price)}</td>
-      <td class="right">${i.kind === 'service' ? '—' : `<span class="pill ${i.stock <= i.min_stock ? 'bad' : 'ok'}">${i.stock}</span>`}</td></tr>`;
+      <td class="right">${i.kind === 'service' ? '—' : `<span class="pill ${i.kind !== 'device' && !i.no_low_stock_alert && i.stock <= i.min_stock ? 'bad' : 'ok'}">${i.stock}</span>`}</td></tr>`;
     }).join('');
     $('#res').innerHTML = rows.length ? `<div class="table-wrap"><table><tr><th>Item</th><th>Category</th><th>Supplier</th><th class="right">Cost</th><th class="right">Price</th><th class="right">Stock</th></tr>
       ${body}</table></div>` : '<div class="empty">No items.</div>';
     bindRows(el);
   };
   let t; $('#q').oninput = () => { clearTimeout(t); t = setTimeout(load, 150); };
-  $('[name=kind]', el).onchange = load; catSel.onchange = load; $('#low').onchange = load;
+  $('[name=kind]', el).onchange = load; catSel.onchange = load; supSel.onchange = load; $('#low').onchange = load;
   if ($('#new')) {
     $('#new').onclick = () => editItem(null, (i) => (location.hash = '#/inventory/' + i.id));
     $('#newdev').onclick = () => newDevice((i) => (location.hash = '#/inventory/' + i.id));
@@ -509,7 +542,8 @@ async function editItem(i, done) {
     ${field('Name', inp('name', i?.name, 'required autofocus'))}${field('Type', sel('kind', [['part', 'Part'], ['product', 'Retail product'], ['device', 'Device (unique, serialized)'], ['service', 'Service / labor']], i?.kind || 'part'))}
     ${field('SKU (blank = auto)', inp('sku', i?.sku))}${field('Barcode', inp('barcode', i?.barcode))}
     ${field('Category', inp('category', i?.category, 'list="itemcats"'))}${field('Subcategory', inp('subcategory', i?.subcategory, 'list="itemsubcats"'))}${field('Model', inp('model', i?.model, 'list="itemmodels"'))}${field('Supplier', inp('supplier', i?.supplier ?? (S.p4c_enabled ? 'Parts4Cells' : ''), 'list="sup"'))}
-    ${field('Supplier SKU', inp('supplier_sku', i?.supplier_sku))}${field('Low-stock level', inp('min_stock', i?.min_stock ?? 2, 'type="number" step="1"'))}
+    ${field('Supplier SKU', inp('supplier_sku', i?.supplier_sku))}${field('Low-stock level', inp('min_stock', i?.min_stock ?? 2, 'type="number" step="1"' + (i?.no_low_stock_alert ? ' disabled' : '')))}
+    <div class="field"><label>&nbsp;</label><label class="check"><input type="checkbox" name="no_low_stock_alert" ${i?.no_low_stock_alert ? 'checked' : ''}> Don't alert when low on stock</label></div><div class="field"><label>&nbsp;</label><div class="small muted">For products you won't reorder: no low-stock alert, whatever the stock.</div></div>
     ${field('Cost', inp('cost', i?.cost ?? '', 'type="number" step="0.01"'))}${field('Price', inp('price', i?.price ?? '', 'type="number" step="0.01"'))}
     ${i ? '' : field('Opening stock', inp('stock', 0, 'type="number"'))}<div class="field"><label>&nbsp;</label><label class="check"><input type="checkbox" name="taxable" ${i?.taxable === 0 ? '' : 'checked'}> Taxable</label></div>
     <div id="devfields" style="grid-column:1/-1;${(i?.kind || 'part') === 'device' ? '' : 'display:none'}"><div class="grid g2">
@@ -529,6 +563,11 @@ async function editItem(i, done) {
   // Device fields only apply to unique, serialized devices.
   const kindSel = $('[name=kind]', m);
   kindSel.onchange = () => { $('#devfields', m).style.display = kindSel.value === 'device' ? '' : 'none'; };
+  // "Don't alert when low" makes the low-stock level meaningless: grey
+  // it out while checked (its value is still saved, so unchecking
+  // later restores the level that was there).
+  const noAlert = $('[name=no_low_stock_alert]', m);
+  noAlert.onchange = () => { $('[name=min_stock]', m).disabled = noAlert.checked; };
   $('#itf', m).onsubmit = act(async (e) => { const f = form(e.target); const r = i ? await PUT('/items/' + i.id, f) : await POST('/items', f); closeModal(); done(r); });
 }
 // One unique device (phone, laptop): brand, model, serial, battery,
@@ -602,7 +641,7 @@ function showOrderResult(m, r) {
     `<button class="btn" data-action="close-modal">Close</button>`;
 }
 const importItems = (reload) => () => {
-  const m = modal(`<h2>Import items</h2><p class="small muted">A supplier order PDF (MobileSentrix order or MK Mobile invoice) adds the ordered quantities to the stock of the products already in the inventory. A generic CSV creates new items — columns (header row required): name, sku, category, subcategory, model, kind, cost, price, stock, min_stock, supplier, supplier_sku, barcode. A supplier order CSV works too.</p><input type="file" id="file" accept=".csv,text/csv,.pdf,application/pdf"><div id="prev" class="small muted" style="margin:8px 0"></div><div id="result"></div><button class="btn primary" id="go" disabled>Import</button>`);
+  const m = modal(`<h2>Import items</h2><p class="small muted">A supplier order PDF (MobileSentrix order or MK Mobile invoice) adds the ordered quantities to the stock of the products already in the inventory. A generic CSV creates new items — columns (header row required): name, sku, category, subcategory, model, kind, cost, price, stock, min_stock, no_low_stock_alert, supplier, supplier_sku, barcode. A supplier order CSV works too.</p><input type="file" id="file" accept=".csv,text/csv,.pdf,application/pdf"><div id="prev" class="small muted" style="margin:8px 0"></div><div id="result"></div><button class="btn primary" id="go" disabled>Import</button>`);
   let mode = 'generic'; let items = []; let order = null;
   $('#file', m).onchange = async (e) => {
     const file = e.target.files[0]; if (!file) return;
@@ -670,13 +709,14 @@ async function stockCount() {
 async function pageItem(el, id) {
   const i = await GET('/items/' + id);
   const p4c = S.p4c_enabled && i.kind !== 'service' ? (S.p4c_search_url || '').replace('{query}', encodeURIComponent(i.supplier_sku || i.name)) : '';
-  el.innerHTML = pageTop(esc(i.name), `${p4c ? `<a class="btn" target="_blank" rel="noopener" href="${esc(p4c)}">Find on Parts4Cells ↗</a>` : ''}${isRole('manager') ? `<button class="btn" id="adj">Adjust stock</button><button class="btn" id="ser">Add serials</button><button class="btn" id="edit">Edit</button><button class="btn danger" id="del">Archive</button>` : ''}`) + `
-  <div class="grid g4"><div class="card stat"><div class="n">${i.kind === 'service' ? '—' : i.stock}</div><div class="l">In stock (alert at ${i.min_stock})</div></div>
+  el.innerHTML = pageTop(esc(i.name), `${p4c ? `<a class="btn" target="_blank" rel="noopener" href="${esc(p4c)}">Find on Parts4Cells ↗</a>` : ''}${i.kind === 'device' ? `<button class="btn" id="dlabel">Print label</button>` : ''}${isRole('manager') ? `<button class="btn" id="adj">Adjust stock</button><button class="btn" id="ser">Add serials</button><button class="btn" id="edit">Edit</button><button class="btn danger" id="del">Archive</button>` : ''}`) + `
+  <div class="grid g4"><div class="card stat"><div class="n">${i.kind === 'service' ? '—' : i.stock}</div><div class="l">In stock${i.kind === 'device' || i.kind === 'service' ? '' : i.no_low_stock_alert ? ' (no low-stock alert)' : ` (alert at ${i.min_stock})`}</div></div>
     <div class="card stat"><div class="n">${money(i.price)}</div><div class="l">Price</div></div><div class="card stat"><div class="n">${money(i.cost)}</div><div class="l">Cost</div></div>
     <div class="card stat"><div class="n">${i.price ? Math.round(((i.price - i.cost) / i.price) * 100) : 0}%</div><div class="l">Margin</div></div></div>
   <div class="grid g2" style="margin-top:14px"><div class="card"><h2>Stock history</h2>${i.moves.length ? `<table>${i.moves.map((m) => `<tr><td>${dt(m.created_at)}</td><td>${esc(m.reason)} <span class="muted mono">${esc(m.ref)}</span></td><td class="right"><b>${m.qty > 0 ? '+' : ''}${esc(m.qty)}</b></td></tr>`).join('')}</table>` : '<div class="muted">No movements.</div>'}</div>
   <div class="card"><h2>Details</h2><table><tr><td class="muted">SKU</td><td class="mono">${esc(i.sku)}</td></tr><tr><td class="muted">Barcode</td><td class="mono">${esc(i.barcode)}</td></tr><tr><td class="muted">Category</td><td>${esc(i.category)}</td></tr><tr><td class="muted">Subcategory</td><td>${esc(i.subcategory)}</td></tr><tr><td class="muted">Model</td><td>${esc(i.model)}</td></tr>${i.kind === 'device' ? `<tr><td class="muted">Brand</td><td>${esc(i.brand || '')}</td></tr><tr><td class="muted">Battery</td><td>${i.battery_pct === null || i.battery_pct === undefined ? '—' : esc(i.battery_pct) + '%'}</td></tr><tr><td class="muted">Grade</td><td>${esc(i.grade || '—')}</td></tr><tr><td class="muted">Color</td><td>${esc(i.color || '—')}</td></tr><tr><td class="muted">Storage</td><td>${esc(i.storage || '—')}</td></tr>` : ''}<tr><td class="muted">Supplier</td><td>${esc(i.supplier)} <span class="mono">${esc(i.supplier_sku)}</span></td></tr><tr><td class="muted">Taxable</td><td>${i.taxable ? 'Yes' : 'No'}</td></tr></table>
     ${i.serials.length ? `<h3 style="margin-top:12px">Serials / IMEIs</h3>${i.serials.map((s) => `<span class="pill mono${s.status === 'sold' ? ' bad' : ''}">${esc(s.serial)}${s.status === 'sold' ? ' · sold' : ''}</span>`).join(' ')}` : ''}</div></div>`;
+  if ($('#dlabel')) $('#dlabel').onclick = () => printHTML(deviceLabel(i), 'devlabel-print');
   if (!$('#edit')) return;
   $('#edit').onclick = () => editItem(i, () => pageItem(el, id));
   $('#del').onclick = act(async () => { if (!confirm('Archive this item?')) return; await DEL('/items/' + id); location.hash = '#/inventory'; });
@@ -1116,7 +1156,7 @@ async function pageReports(el) {
   <div class="grid g2" style="margin-top:14px">
     <div class="card"><h2>Daily sales</h2>${r.daily.map((x) => `<div class="row small" style="margin:3px 0"><span style="width:84px">${d(x.day)}</span><div class="grow"><div class="bar" style="width:${(x.revenue / max) * 100}%"></div></div><span style="width:80px" class="right">${money(x.revenue)}</span></div>`).join('') || '<div class="muted">No sales in range.</div>'}</div>
     <div class="card"><h2>Payments by method</h2><table>${r.payments_by_method.map((p) => `<tr><td>${esc(payLabel(p.method))}</td><td class="right">${money(p.amount)}</td></tr>`).join('') || '<tr><td class="muted">None</td></tr>'}</table>
-      <h2 style="margin-top:14px">Summary</h2><table><tr><td>Invoices</td><td class="right">${r.sales.invoices}</td></tr><tr><td>Tax collected</td><td class="right">${money(r.sales.tax)}</td></tr>${(r.sales.taxes || []).map((x) => `<tr><td>&nbsp;&nbsp;${esc(x.name)}</td><td class="right">${money(x.amount)}</td></tr>`).join('')}<tr><td>Cost of goods</td><td class="right">${money(r.sales.cogs)}</td></tr><tr><td>Outstanding balances</td><td class="right">${money(r.sales.outstanding)}</td></tr></table></div>
+      <h2 style="margin-top:14px">Summary</h2><table><tr><td>Invoices</td><td class="right">${r.sales.invoices}</td></tr><tr><td>Money received</td><td class="right">${money(r.sales.received)}</td></tr><tr><td>Tax collected</td><td class="right">${money(r.sales.tax)}</td></tr>${(r.sales.taxes || []).map((x) => `<tr><td>&nbsp;&nbsp;${esc(x.name)}</td><td class="right">${money(x.amount)}</td></tr>`).join('')}<tr><td>Cost of goods</td><td class="right">${money(r.sales.cogs)}</td></tr><tr><td>Outstanding balances</td><td class="right">${money(r.sales.outstanding)}</td></tr></table></div>
     <div class="card"><h2>Top devices repaired</h2><table>${r.top_repairs.map((x) => `<tr><td>${esc(x.device)}</td><td class="right">${x.n}</td></tr>`).join('') || '<tr><td class="muted">—</td></tr>'}</table></div>
     <div class="card"><h2>Top sellers</h2><table>${r.top_items.map((x) => `<tr><td>${esc(x.description)}</td><td class="right">${x.qty}</td><td class="right">${money(x.revenue)}</td></tr>`).join('') || '<tr><td class="muted">—</td></tr>'}</table></div>
     <div class="card"><h2>Open tickets by status</h2><table>${r.tickets_by_status.filter((x) => !S.closed_statuses.includes(x.status)).map((x) => `<tr><td>${statusPill(x.status)}</td><td class="right">${x.n}</td></tr>`).join('')}</table>
@@ -1124,7 +1164,7 @@ async function pageReports(el) {
   </div>
   <div class="card" style="margin-top:14px"><h2>Profit by repair type</h2>${r.by_repair_type.length ? `<div class="table-wrap"><table><tr><th>Repair type</th><th class="right">Jobs</th><th class="right">Revenue</th><th class="right">Parts cost</th><th class="right">Profit</th><th class="right">Per job</th><th class="right">Margin</th></tr>
     ${r.by_repair_type.map((x) => `<tr><td>${esc(x.repair_type)}</td><td class="right">${x.jobs}</td><td class="right">${money(x.revenue)}</td><td class="right">${money(x.cost)}</td><td class="right"><b>${money(x.profit)}</b></td><td class="right">${money(x.profit_per_job)}</td><td class="right">${x.margin_pct}%</td></tr>`).join('')}</table></div>` : '<div class="muted">No invoiced repairs in this range. Set a repair type on tickets to see this breakdown.</div>'}
-    <p class="small muted" style="margin-bottom:0">Revenue is before tax and after discounts, from invoiced repair tickets.</p></div>
+    <p class="small muted" style="margin-bottom:0">Revenue is before tax and after discounts, from invoiced repair tickets. A ticket with several repair types (e.g. screen + battery) splits its revenue, parts cost and profit evenly between them, so the rows add up to the real total; it still counts as one job under each type.</p></div>
   <div class="card" style="margin-top:14px"><h2>Technicians</h2>${r.by_technician.length ? `<div class="table-wrap"><table><tr><th>Technician</th><th class="right">Closed</th><th class="right">Hours logged</th><th class="right">Revenue</th><th class="right">Profit</th><th class="right">Revenue / hour</th><th class="right">Commission</th></tr>
     ${r.by_technician.map((x) => `<tr><td>${esc(x.tech)}</td><td class="right">${x.closed}</td><td class="right">${x.hours}</td><td class="right">${money(x.revenue)}</td><td class="right">${money(x.profit)}</td><td class="right">${x.hours ? money(x.revenue / x.hours) : '—'}</td><td class="right">${x.commission_rate ? `<b>${money(x.commission)}</b> <span class="small muted">(${x.commission_rate}% of ${esc(x.commission_basis)})</span>` : '<span class="muted small">no rate set</span>'}</td></tr>`).join('')}</table></div>` : '<div class="muted">—</div>'}
     <p class="small muted" style="margin-bottom:0">Set commission rates in Settings → Users, and choose profit or revenue as the basis in Settings → Tickets.</p></div>`;
@@ -1149,7 +1189,7 @@ async function pageSettings(el, tab = 'store') {
       ${field('Closed statuses (one per line)', `<textarea name="closed_statuses">${esc(S.closed_statuses.join('\n'))}</textarea>`)}
       ${field('Notify customer when status becomes (one per line)', `<textarea name="notify_statuses">${esc(S.notify_statuses.join('\n'))}</textarea>`)}
       ${field('Device checklist items (one per line)', `<textarea name="checklist" rows="8">${esc(S.checklist.join('\n'))}</textarea>`)}
-      <div class="grid g2">${field('Repair types (one per line — used for profit reports)', `<textarea name="repair_types" rows="8">${esc((S.repair_types || []).join('\n'))}</textarea>`)}
+      <div class="grid g2">${field('Repair types (one per line — a ticket can have several; used for profit reports)', `<textarea name="repair_types" rows="8">${esc((S.repair_types || []).join('\n'))}</textarea>`)}
       ${field('Extra ticket fields (one per line, e.g. VIN, Mileage, Color)', `<textarea name="ticket_custom_fields" rows="8" placeholder="VIN\nMileage\nColor">${esc((S.ticket_custom_fields || []).join('\n'))}</textarea>`)}</div>
       ${field('Technician commission is a % of', sel('commission_basis', [['profit', 'Profit (repair revenue − parts cost)'], ['revenue', 'Revenue (before tax)']], S.commission_basis))}
       <p class="small muted">Email/SMS notifications are sent when SMTP or Twilio settings are present in the server's environment (see README).</p><button class="btn primary">Save</button></form>`;

@@ -50,9 +50,10 @@ main { padding: 22px 28px 60px; min-width: 0; }
 .g2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .g3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .g4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.g5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 .split { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 14px; align-items: start; }
-@media (max-width: 1000px) { .g3, .g4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } .split { grid-template-columns: 1fr; } }
-@media (max-width: 560px) { .g2, .g3, .g4 { grid-template-columns: 1fr; } }
+@media (max-width: 1000px) { .g3, .g4, .g5 { grid-template-columns: repeat(2, minmax(0, 1fr)); } .split { grid-template-columns: 1fr; } }
+@media (max-width: 560px) { .g2, .g3, .g4, .g5 { grid-template-columns: 1fr; } }
 .stat .n { font-size: 26px; font-weight: 700; letter-spacing: -.02em; }
 .stat .l { color: var(--muted); font-size: 12px; }
 .stat.alert .n { color: var(--danger); }
@@ -144,7 +145,16 @@ tr.overdue td:first-child { box-shadow: inset 3px 0 var(--danger); }
   #print-area { display: block; position: absolute; inset: 0; padding: 0; color: #000; background: #fff; font-size: 12px; }
   #print-area.label { width: 62mm; }
   #print-area.receipt80 { width: 80mm; font-size: 14px; line-height: 1.4; }
+  #print-area.devlabel-print { width: 40mm; height: 30mm; page: devlabel; }
 }
+@page devlabel { size: 40mm 30mm; margin: 0; }
+/* 40 x 30 mm device price label (SUPVAN T50M Pro and similar). */
+.devlabel { width: 40mm; height: 30mm; padding: 1.5mm 2mm; box-sizing: border-box; text-align: center; font-family: Arial, Helvetica, sans-serif; color: #000; background: #fff; overflow: hidden; }
+.dl-model { font-weight: 700; line-height: 1.05; white-space: nowrap; }
+.dl-sub { font-size: 12pt; font-weight: 700; line-height: 1.1; }
+.dl-bar svg { width: 36mm; height: 7.5mm; display: block; margin: 0.5mm auto 0; }
+.dl-serial { font-family: monospace; font-size: 7.5pt; line-height: 1.1; }
+.dl-price { font-size: 15pt; font-weight: 700; line-height: 1.05; }
 .doc { max-width: 720px; margin: 0 auto; }
 /* 80 mm thermal receipt: narrow, stacked, monospace — same pattern as the label. */
 .receipt80 { font-family: monospace; }

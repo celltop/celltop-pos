@@ -173,6 +173,17 @@ const MIGRATIONS = [
   ALTER TABLE items ADD COLUMN color TEXT DEFAULT '';
   ALTER TABLE items ADD COLUMN storage TEXT DEFAULT '';
   `,
+  // Per-item low-stock opt-out: some products will not be reordered, so
+  // they must never show in low-stock alerts. Before this flag, the
+  // workaround was a negative low-stock level (min_stock = -1, which
+  // stock can never reach in normal use): those rows convert to the
+  // flag, and their level resets to 2 — the editor's default for a new
+  // item — so unchecking the box later restores a normal alert instead
+  // of silently keeping the -1 trick.
+  `
+  ALTER TABLE items ADD COLUMN no_low_stock_alert INTEGER NOT NULL DEFAULT 0;
+  UPDATE items SET no_low_stock_alert = 1, min_stock = 2 WHERE min_stock < 0;
+  `,
 ];
 
 function migrate() {
