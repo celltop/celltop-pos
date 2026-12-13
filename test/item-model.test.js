@@ -60,7 +60,7 @@ function extractBlockArrow(src, name) {
 
 const posJs = extractFunction(js, 'pagePOS');
 const { posModels, filterPosItems } = new Function(
-  extractBlockArrow(posJs, 'modelGens') + '\n' + extractStatement(posJs, 'genValue') + '\n'
+  extractStatement(posJs, 'itemModels') + '\n' + extractStatement(posJs, 'genValue') + '\n'
   + extractBlockArrow(posJs, 'modelCompare') + '\n'
   + extractStatement(posJs, 'posModels') + '\n' + extractBlockArrow(posJs, 'filterPosItems') + '\nreturn { posModels, filterPosItems };',
 )();

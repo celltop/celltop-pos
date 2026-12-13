@@ -855,33 +855,16 @@ async function pagePOS(el) {
   // iPhone 15): same free-text derivation, scoped to that subcategory.
   // No subcategory selected means no model row, like no category
   // selected means no subcategory row.
-  const posModels = (list, category, subcategory) => (!category || !subcategory ? [] : [...new Set(list.filter((i) => (i.category || '').trim() === category && (i.subcategory || '').trim() === subcategory).map((i) => (i.model || '').trim()).filter(Boolean))].sort(modelCompare));
-  // Generations inside a model name ("iPhone 13/13p/14/16e/17e" covers
-  // 13, 14, 16 and 17): one button per generation above the model row,
-  // so the counter flow is category → brand → generation → model →
-  // products. Only iPhone model names carry generations; other brands
-  // keep the plain model row.
-  const modelGens = (model) => {
-    const m = String(model || '');
-    if (!/iphone/i.test(m)) return [];
-    const gens = new Set((m.match(/\d+/g) || []));
-    if (/(^|[^a-z])x[rs]?([^a-z]|$)/i.test(m.replace(/iphone/gi, ''))) gens.add('X');
-    if (/(^|[^a-z])se([^a-z]|$)/i.test(m)) gens.add('SE');
-    return [...gens];
-  };
-  const genValue = (g) => (g === 'X' ? 10 : g === 'SE' ? 0 : Number(g) || 0);
-  // Models sorted newest first, by the highest generation they cover:
-  // the eye learns where each era sits instead of scanning every tile.
-  const modelCompare = (a, b) => {
-    const va = Math.max(0, ...modelGens(a).map(genValue));
-    const vb = Math.max(0, ...modelGens(b).map(genValue));
-    return vb - va || a.localeCompare(b);
-  };
-  const posGenerations = (list, category, subcategory) => {
-    const gens = new Set();
-    posModels(list, category, subcategory).forEach((m) => modelGens(m).forEach((g) => gens.add(g)));
-    return [...gens].sort((a, b) => genValue(b) - genValue(a));
-  };
+  // The model field holds every model an item fits, comma-separated
+  // ("13,14,16,17" for a tempered glass that covers four generations,
+  // "11,XR" for one that fits both). Each value becomes its own model
+  // button and the item shows under every one of them; the item name
+  // keeps the full compatibility text.
+  const itemModels = (i) => String(i.model || '').split(',').map((m) => m.trim()).filter(Boolean);
+  const genValue = (g) => (/^x[rs]?$/i.test(g) ? 10 : /^se$/i.test(g) ? 0 : Number(g) || 0);
+  // Model buttons newest first: 17, 16, … 11, XR/XS/X, 8, 7, SE.
+  const modelCompare = (a, b) => genValue(b) - genValue(a) || a.localeCompare(b);
+  const posModels = (list, category, subcategory) => (!category || !subcategory ? [] : [...new Set(list.filter((i) => (i.category || '').trim() === category && (i.subcategory || '').trim() === subcategory).flatMap(itemModels))].sort(modelCompare));
   // Text search, category, subcategory and model filters apply together;
   // an item with no category (or no subcategory, or no model) only
   // matches "All" at that level.
@@ -893,7 +876,7 @@ async function pagePOS(el) {
     // still lists it, and other out-of-stock items still show (their
     // stock can be replenished). Scanning a sold IMEI still reaches add(),
     // which refuses it with a toast.
-    return list.filter((i) => !(i.kind === 'device' && i.stock <= 0) && (!category || (i.category || '').trim() === category) && (!subcategory || (i.subcategory || '').trim() === subcategory) && (!model || (i.model || '').trim() === model) && (!q || `${i.name} ${i.sku} ${i.barcode} ${i.category} ${(i.serials || []).join(' ')}`.toLowerCase().includes(q)));
+    return list.filter((i) => !(i.kind === 'device' && i.stock <= 0) && (!category || (i.category || '').trim() === category) && (!subcategory || (i.subcategory || '').trim() === subcategory) && (!model || itemModels(i).includes(model)) && (!q || `${i.name} ${i.sku} ${i.barcode} ${i.category} ${(i.serials || []).join(' ')}`.toLowerCase().includes(q)));
   };
   let activeCategory = '';
   let activeSubcategory = '';
@@ -901,10 +884,9 @@ async function pagePOS(el) {
   // "All") is chosen, so the screen is never a wall of tiles to scan.
   // '' = "All" pressed. A search query always shows its matches.
   let activeModel = null;
-  let activeGen = '';
   const categories = posCategories(items);
   el.innerHTML = pageTop('Point of sale') + `<div class="pos"><div class="card">
-      <input id="q" placeholder="Scan barcode / IMEI or search products…" autofocus><div class="row" id="cats" style="margin-top:10px;flex-wrap:wrap">${['', ...categories].map((c) => `<button class="btn${c === activeCategory ? ' primary' : ''}" data-cat="${esc(c)}">${c ? esc(c) : 'All'}</button>`).join('')}</div><div class="row" id="subcats" style="margin-top:8px;flex-wrap:wrap"></div><div class="row" id="gens" style="margin-top:8px;flex-wrap:wrap"></div><div class="row" id="models" style="margin-top:8px;flex-wrap:wrap"></div><div class="tiles" id="tiles" style="margin-top:10px"></div></div>
+      <input id="q" placeholder="Scan barcode / IMEI or search products…" autofocus><div class="row" id="cats" style="margin-top:10px;flex-wrap:wrap">${['', ...categories].map((c) => `<button class="btn${c === activeCategory ? ' primary' : ''}" data-cat="${esc(c)}">${c ? esc(c) : 'All'}</button>`).join('')}</div><div class="row" id="subcats" style="margin-top:8px;flex-wrap:wrap"></div><div class="row" id="models" style="margin-top:8px;flex-wrap:wrap"></div><div class="tiles" id="tiles" style="margin-top:10px"></div></div>
     <div class="card"><h2>Sale</h2><div id="cust"></div><div class="hr"></div><div id="cart"></div></div></div>`;
   const tiles = () => {
     // No products before a model is pressed (when this subcategory has
@@ -1048,28 +1030,19 @@ async function pagePOS(el) {
   // model from the old brand can never stay selected.
   const drawSubcats = () => {
     activeModel = null;
-    activeGen = '';
     const row = $('#subcats'); if (!row) return;
     const subs = activeCategory ? posSubcategories(items, activeCategory) : [];
     row.innerHTML = subs.length ? ['', ...subs].map((s) => `<button class="btn${s === activeSubcategory ? ' primary' : ''}" data-sub="${esc(s)}">${s ? esc(s) : 'All'}</button>`).join('') : '';
     $$('[data-sub]', el).forEach((b) => (b.onclick = () => { activeSubcategory = b.dataset.sub; drawSubcats(); tiles(); }));
     drawModels();
   };
-  // Generation row (iPhone model names only) plus the model row under
-  // it: picking a generation narrows the model buttons to the models
-  // that generation covers — a grouped model like "iPhone 13/14/16e/17e"
-  // shows under each of its generations. Models are sorted newest
-  // first. Products appear only after a model (or "All") is pressed.
+  // Model row, only while a subcategory is selected: one button per
+  // model value, newest first, plus "All". A grouped item appears
+  // under each of its models. Products appear only after a model (or
+  // "All") is pressed.
   const drawModels = () => {
-    const genRow = $('#gens');
-    const gens = activeSubcategory ? posGenerations(items, activeCategory, activeSubcategory) : [];
-    if (genRow) {
-      genRow.innerHTML = gens.length > 1 ? ['', ...gens].map((g) => `<button class="btn${g === activeGen ? ' primary' : ''}" data-gen="${esc(g)}">${g ? esc(g) : 'All'}</button>`).join('') : '';
-      $$('[data-gen]', el).forEach((b) => (b.onclick = () => { activeGen = b.dataset.gen; activeModel = null; drawModels(); tiles(); }));
-    }
     const row = $('#models'); if (!row) return;
-    let models = activeSubcategory ? posModels(items, activeCategory, activeSubcategory) : [];
-    if (activeGen) models = models.filter((m) => modelGens(m).includes(activeGen));
+    const models = activeSubcategory ? posModels(items, activeCategory, activeSubcategory) : [];
     row.innerHTML = models.length ? ['', ...models].map((s) => `<button class="btn${s === activeModel ? ' primary' : ''}" data-model="${esc(s)}">${s ? esc(s) : 'All'}</button>`).join('') : '';
     $$('[data-model]', el).forEach((b) => (b.onclick = () => { activeModel = b.dataset.model; drawModels(); tiles(); }));
   };
