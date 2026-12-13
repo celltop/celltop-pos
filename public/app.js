@@ -164,7 +164,7 @@ function downloadLabel(i) {
   x.font = 'bold 100px Arial'; x.fillText(money(i.price), 400, 548);
   const a = document.createElement('a');
   a.href = c.toDataURL('image/png');
-  a.download = `label-${serial || i.id}.png`;
+  a.download = `${(model + (i.storage ? ' ' + i.storage : '')).replace(/[\\/:*?"<>|]/g, '').trim() || 'label'}.png`;
   a.click();
 }
 
