@@ -128,6 +128,46 @@ function deviceLabel(i) {
   </div>`;
 }
 
+// The shop's label printer (SUPVAN T50M Pro) has no Windows driver —
+// it only prints from its own editor app, which imports images. So
+// the label also downloads as a PNG (40 x 30 mm at 800 x 600 px) to
+// drop into that editor instead of retyping the IMEI by hand.
+function downloadLabel(i) {
+  const serials = i.serials || [];
+  const serial = (serials.find((s) => s.status !== 'sold') || serials[0] || {}).serial || '';
+  const model = i.model || i.name || '';
+  const sub = [i.storage, i.battery_pct === null || i.battery_pct === undefined ? '' : `${i.battery_pct}%`].filter(Boolean).join('  ');
+  const c = document.createElement('canvas'); c.width = 800; c.height = 600;
+  const x = c.getContext('2d');
+  x.fillStyle = '#fff'; x.fillRect(0, 0, 800, 600);
+  x.fillStyle = '#000'; x.textAlign = 'center';
+  x.font = `bold ${model.length > 18 ? 52 : model.length > 14 ? 64 : 78}px Arial`;
+  x.fillText(model, 400, 92);
+  let y = 92;
+  if (sub) { x.font = 'bold 54px Arial'; y += 72; x.fillText(sub, 400, y); }
+  if (serial && typeof encode128 === 'function' && typeof CODE128_PATTERNS !== 'undefined') {
+    try {
+      const values = encode128(serial);
+      const modules = values.reduce((a, v) => a + CODE128_PATTERNS[v].split('').reduce((b, d) => b + Number(d), 0), 20);
+      const unit = 720 / modules; let bx = 40; const by = y + 36;
+      for (const v of values) {
+        const widths = CODE128_PATTERNS[v];
+        for (let k = 0; k < widths.length; k++) {
+          const w = Number(widths[k]) * unit;
+          if (k % 2 === 0) x.fillRect(bx, by, w, 150);
+          bx += w;
+        }
+      }
+      x.font = '44px Arial'; x.fillText(serial, 400, by + 205);
+    } catch { x.font = '44px Arial'; x.fillText(serial, 400, y + 90); }
+  }
+  x.font = 'bold 84px Arial'; x.fillText(money(i.price), 400, 572);
+  const a = document.createElement('a');
+  a.href = c.toDataURL('image/png');
+  a.download = `label-${serial || i.id}.png`;
+  a.click();
+}
+
 // ------------------------------------------------------------------ boot & auth
 async function boot() {
   const st = await fetch('/api/status').then((r) => r.json());
@@ -786,7 +826,7 @@ function supplierSearchUrl(item, supplier) {
 }
 async function pageItem(el, id) {
   const i = await GET('/items/' + id);
-  el.innerHTML = pageTop(esc(i.name), `${i.kind !== 'service' ? `<span class="supfind"><button class="btn" id="supfind">Find on supplier ▾</button><span class="supmenu" id="supmenu" hidden>${SUPPLIER_SEARCH.map((s) => `<a target="_blank" rel="noopener" href="${esc(supplierSearchUrl(i, s))}">${esc(s.name)} ↗</a>`).join('')}</span></span>` : ''}${i.kind === 'device' ? `<button class="btn" id="dlabel">Print label</button>` : ''}${isRole('manager') ? `<button class="btn" id="adj">Adjust stock</button><button class="btn" id="ser">Add serials</button><button class="btn" id="edit">Edit</button><button class="btn danger" id="del">Archive</button>` : ''}`) + `
+  el.innerHTML = pageTop(esc(i.name), `${i.kind !== 'service' ? `<span class="supfind"><button class="btn" id="supfind">Find on supplier ▾</button><span class="supmenu" id="supmenu" hidden>${SUPPLIER_SEARCH.map((s) => `<a target="_blank" rel="noopener" href="${esc(supplierSearchUrl(i, s))}">${esc(s.name)} ↗</a>`).join('')}</span></span>` : ''}${i.kind === 'device' ? `<button class="btn" id="dlabel">Print label</button><button class="btn" id="dllabel">Download label</button>` : ''}${isRole('manager') ? `<button class="btn" id="adj">Adjust stock</button><button class="btn" id="ser">Add serials</button><button class="btn" id="edit">Edit</button><button class="btn danger" id="del">Archive</button>` : ''}`) + `
   <div class="grid g4"><div class="card stat"><div class="n">${i.kind === 'service' ? '—' : i.stock}</div><div class="l">In stock${i.kind === 'device' || i.kind === 'service' ? '' : i.no_low_stock_alert ? ' (no low-stock alert)' : ` (alert at ${i.min_stock})`}</div></div>
     <div class="card stat"><div class="n">${money(i.price)}</div><div class="l">Price</div></div><div class="card stat"><div class="n">${money(i.cost)}</div><div class="l">Cost</div></div>
     <div class="card stat"><div class="n">${i.price ? Math.round(((i.price - i.cost) / i.price) * 100) : 0}%</div><div class="l">Margin</div></div></div>
@@ -794,6 +834,7 @@ async function pageItem(el, id) {
   <div class="card"><h2>Details</h2><table><tr><td class="muted">SKU</td><td class="mono">${esc(i.sku)}</td></tr><tr><td class="muted">Barcode</td><td class="mono">${esc(i.barcode)}</td></tr><tr><td class="muted">Category</td><td>${esc(i.category)}</td></tr><tr><td class="muted">Subcategory</td><td>${esc(i.subcategory)}</td></tr><tr><td class="muted">Model</td><td>${esc(i.model)}</td></tr>${i.kind === 'device' ? `<tr><td class="muted">Brand</td><td>${esc(i.brand || '')}</td></tr><tr><td class="muted">Battery</td><td>${i.battery_pct === null || i.battery_pct === undefined ? '—' : esc(i.battery_pct) + '%'}</td></tr><tr><td class="muted">Grade</td><td>${esc(i.grade || '—')}</td></tr><tr><td class="muted">Color</td><td>${esc(i.color || '—')}</td></tr><tr><td class="muted">Storage</td><td>${esc(i.storage || '—')}</td></tr>` : ''}<tr><td class="muted">Supplier</td><td>${esc(i.supplier)} <span class="mono">${esc(i.supplier_sku)}</span></td></tr><tr><td class="muted">Taxable</td><td>${i.taxable ? 'Yes' : 'No'}</td></tr></table>
     ${i.serials.length ? `<h3 style="margin-top:12px">Serials / IMEIs</h3>${i.serials.map((s) => `<span class="pill mono${s.status === 'sold' ? ' bad' : ''}">${esc(s.serial)}${s.status === 'sold' ? ' · sold' : ''}</span>`).join(' ')}` : ''}</div></div>`;
   if ($('#dlabel')) $('#dlabel').onclick = () => printHTML(deviceLabel(i), 'devlabel-print');
+  if ($('#dllabel')) $('#dllabel').onclick = () => downloadLabel(i);
   if ($('#supfind')) {
     const menu = $('#supmenu');
     const close = () => { menu.hidden = true; document.removeEventListener('click', close); };
