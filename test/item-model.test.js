@@ -33,13 +33,13 @@ function extractFunction(src, name) {
 }
 
 // Extract `const name = ...;` — a single statement ending at its semicolon.
-function extractStatement(src, name, from = js) {
+function extractStatement(src, name) {
   const marker = 'const ' + name + ' = ';
-  const start = from.indexOf(marker);
+  const start = src.indexOf(marker);
   assert.notEqual(start, -1, name + ' missing from public/app.js');
-  const end = from.indexOf(';', start);
+  const end = src.indexOf(';', start);
   assert.notEqual(end, -1, 'could not find the end of ' + name);
-  return from.slice(start, end + 1);
+  return src.slice(start, end + 1);
 }
 
 // Extract `const name = (...) => { ... };` — a block-bodied arrow function.
@@ -61,7 +61,7 @@ function extractBlockArrow(src, name) {
 const posJs = extractFunction(js, 'pagePOS');
 const { posModels, filterPosItems } = new Function(
   extractStatement(posJs, 'itemModels') + '\n' + extractStatement(posJs, 'genValue') + '\n'
-  + extractBlockArrow(posJs, 'modelCompare') + '\n'
+  + extractStatement(posJs, 'modelCompare') + '\n'
   + extractStatement(posJs, 'posModels') + '\n' + extractBlockArrow(posJs, 'filterPosItems') + '\nreturn { posModels, filterPosItems };',
 )();
 const formJs = extractFunction(js, 'editItem');

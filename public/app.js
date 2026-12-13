@@ -861,7 +861,7 @@ async function pagePOS(el) {
   // button and the item shows under every one of them; the item name
   // keeps the full compatibility text.
   const itemModels = (i) => String(i.model || '').split(',').map((m) => m.trim()).filter(Boolean);
-  const genValue = (g) => (/^x[rs]?$/i.test(g) ? 10 : /^se$/i.test(g) ? 0 : Number(g) || 0);
+  const genValue = (g) => (/^x[rs]?$/i.test(g) ? 10 : /^se$/i.test(g) ? 0 : Number(g) || Number((String(g).match(/\d+/) || [0])[0]) || 0);
   // Model buttons newest first: 17, 16, … 11, XR/XS/X, 8, 7, SE.
   const modelCompare = (a, b) => genValue(b) - genValue(a) || a.localeCompare(b);
   const posModels = (list, category, subcategory) => (!category || !subcategory ? [] : [...new Set(list.filter((i) => (i.category || '').trim() === category && (i.subcategory || '').trim() === subcategory).flatMap(itemModels))].sort(modelCompare));
