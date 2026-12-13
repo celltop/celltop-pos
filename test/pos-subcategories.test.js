@@ -131,7 +131,7 @@ test('pagePOS renders the subcategory row under the category row', () => {
   assert.match(posJs, /let activeCategory = '';/);
   assert.match(posJs, /let activeSubcategory = '';/);
   // The tile list goes through the combined filter (model level added later).
-  assert.match(posJs, /filterPosItems\(items, \$\('#q'\)\.value, activeCategory, activeSubcategory, activeModel\)/);
+  assert.match(posJs, /filterPosItems\(items, \$\('#q'\)\.value, activeCategory, activeSubcategory, activeModel || ''\)/);
 });
 
 test('item form and details show the subcategory field', () => {

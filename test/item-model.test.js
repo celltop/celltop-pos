@@ -60,7 +60,9 @@ function extractBlockArrow(src, name) {
 
 const posJs = extractFunction(js, 'pagePOS');
 const { posModels, filterPosItems } = new Function(
-  extractStatement(posJs, 'posModels') + '\n' + extractBlockArrow(posJs, 'filterPosItems') + '\nreturn { posModels, filterPosItems };',
+  extractBlockArrow(posJs, 'modelGens') + '\n' + extractStatement(posJs, 'genValue') + '\n'
+  + extractBlockArrow(posJs, 'modelCompare') + '\n'
+  + extractStatement(posJs, 'posModels') + '\n' + extractBlockArrow(posJs, 'filterPosItems') + '\nreturn { posModels, filterPosItems };',
 )();
 const formJs = extractFunction(js, 'editItem');
 const { itemModels } = new Function(
@@ -81,8 +83,8 @@ const items = [
   { name: 'Loose screw', category: '', subcategory: '', model: '', price: 1 },
 ];
 
-test('posModels: scoped to the category and subcategory, unique, sorted, no empty', () => {
-  assert.deepEqual(posModels(items, 'Cases', 'Apple'), ['iPhone 12', 'iPhone 15']);
+test('posModels: scoped to the category and subcategory, unique, newest first, no empty', () => {
+  assert.deepEqual(posModels(items, 'Cases', 'Apple'), ['iPhone 15', 'iPhone 12']);
   assert.deepEqual(posModels(items, 'Cases', 'Samsung'), ['Galaxy S24']);
   assert.deepEqual(posModels(items, 'Tempered Glass', 'Apple'), ['iPhone 15']);
   assert.deepEqual(posModels(items, 'Cases', 'Google'), ['Pixel 8']);
@@ -162,9 +164,9 @@ test('pagePOS renders the model row under the subcategory row', () => {
   // "All" is active by default at all three levels.
   assert.match(posJs, /let activeCategory = '';/);
   assert.match(posJs, /let activeSubcategory = '';/);
-  assert.match(posJs, /let activeModel = '';/);
+  assert.match(posJs, /let activeModel = null;/);
   // The tile list goes through the combined filter.
-  assert.match(posJs, /filterPosItems\(items, \$\('#q'\)\.value, activeCategory, activeSubcategory, activeModel\)/);
+  assert.match(posJs, /filterPosItems\(items, \$\('#q'\)\.value, activeCategory, activeSubcategory, activeModel || ''\)/);
 });
 
 test('pagePOS: switching subcategory resets the model and redraws its row', () => {
@@ -172,7 +174,7 @@ test('pagePOS: switching subcategory resets the model and redraws its row', () =
   // row resets the model selection and rebuilds the model row, so a
   // model from the old brand can never stay selected.
   const drawSubcats = extractBlockArrow(posJs, 'drawSubcats');
-  assert.match(drawSubcats, /activeModel = '';/);
+  assert.match(drawSubcats, /activeModel = null;/);
   assert.match(drawSubcats, /drawModels\(\);/);
 });
 

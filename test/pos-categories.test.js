@@ -111,7 +111,7 @@ test('pagePOS renders the category button row above the tiles', () => {
   assert.match(posJs, /activeCategory = b\.dataset\.cat; activeSubcategory = ''; drawCats\(\); drawSubcats\(\); tiles\(\);/);
   assert.match(posJs, /classList\.toggle\('primary', b\.dataset\.cat === activeCategory\)/);
   // The tile list goes through the combined filter, not the old search-only one.
-  assert.match(posJs, /filterPosItems\(items, \$\('#q'\)\.value, activeCategory, activeSubcategory, activeModel\)/);
+  assert.match(posJs, /filterPosItems\(items, \$\('#q'\)\.value, activeCategory, activeSubcategory, activeModel || ''\)/);
   // "All" is active by default.
   assert.match(posJs, /let activeCategory = '';/);
 });

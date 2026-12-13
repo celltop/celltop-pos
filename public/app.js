@@ -798,7 +798,13 @@ async function pagePrices(el) {
   let brand = null, sub = null, model = null;
   el.innerHTML = pageTop('Repair price list', isRole('manager') ? '<button class="btn primary" id="new">+ Add price</button>' : '') + `
     <div class="card"><p class="muted small" style="margin-top:0">Used for quick quotes at check-in and by AI assistants connected over MCP.</p><input id="q" placeholder="Search all prices…"><div id="res" style="margin-top:10px"></div></div>`;
-  const serviceRows = (list, showDevice) => list.length ? `<table><tr>${showDevice ? '<th>Device</th>' : ''}<th>Repair</th><th>Linked part</th><th class="right">Price</th><th></th></tr>${list.map((p) => `<tr>${showDevice ? `<td>${esc(p.brand)} ${esc(p.model)}</td>` : ''}<td>${esc(p.repair)}${p.minutes ? ` <span class="muted small">${p.minutes} min</span>` : ''}</td><td>${esc(p.part_name || '')}${p.part_name ? ` <span class="pill ${p.part_stock > 0 ? 'ok' : 'bad'}">${p.part_stock}</span>` : ''}</td><td class="right">${money(p.price)}</td><td class="right"><a class="btn sm primary" href="#/tickets/new?price=${p.id}">Create ticket</a>${isRole('manager') ? ` <button class="btn sm" data-e="${p.id}">Edit</button> <button class="btn sm danger" data-d="${p.id}">✕</button>` : ''}</td></tr>`).join('')}</table>` : '<div class="empty">No prices yet.</div>';
+  // Stock box on every line: green count when the linked part is on the
+  // shelf, red 0 when it is linked but out, dash until the price is
+  // linked to a part (links are set up once, after inventory is in).
+  const stockBox = (p) => p.part_name
+    ? `<span class="pill ${p.part_stock > 0 ? 'ok' : 'bad'}">Stock : ${p.part_stock}</span><div class="muted small">${esc(p.part_name)}</div>`
+    : '<span class="muted">—</span>';
+  const serviceRows = (list, showDevice) => list.length ? `<table><tr>${showDevice ? '<th>Device</th>' : ''}<th>Repair</th><th>Stock</th><th class="right">Price</th><th></th></tr>${list.map((p) => `<tr>${showDevice ? `<td>${esc(p.brand)} ${esc(p.model)}</td>` : ''}<td>${esc(p.repair)}${p.minutes ? ` <span class="muted small">${p.minutes} min</span>` : ''}</td><td>${stockBox(p)}</td><td class="right">${money(p.price)}</td><td class="right"><a class="btn sm primary" href="#/tickets/new?price=${p.id}">Create ticket</a>${isRole('manager') ? ` <button class="btn sm" data-e="${p.id}">Edit</button> <button class="btn sm danger" data-d="${p.id}">✕</button>` : ''}</td></tr>`).join('')}</table>` : '<div class="empty">No prices yet.</div>';
   const tiles = (names, attr) => `<div class="tiles">${names.map((n) => `<button class="tile" ${attr}="${esc(n)}"><b>${esc(n)}</b></button>`).join('')}</div>`;
   // Model families inside a brand, from the first word of the model name
   // (iPhone 13, iPad Mini 4). One family means no subcategory level.
@@ -849,7 +855,33 @@ async function pagePOS(el) {
   // iPhone 15): same free-text derivation, scoped to that subcategory.
   // No subcategory selected means no model row, like no category
   // selected means no subcategory row.
-  const posModels = (list, category, subcategory) => (!category || !subcategory ? [] : [...new Set(list.filter((i) => (i.category || '').trim() === category && (i.subcategory || '').trim() === subcategory).map((i) => (i.model || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b)));
+  const posModels = (list, category, subcategory) => (!category || !subcategory ? [] : [...new Set(list.filter((i) => (i.category || '').trim() === category && (i.subcategory || '').trim() === subcategory).map((i) => (i.model || '').trim()).filter(Boolean))].sort(modelCompare));
+  // Generations inside a model name ("iPhone 13/13p/14/16e/17e" covers
+  // 13, 14, 16 and 17): one button per generation above the model row,
+  // so the counter flow is category → brand → generation → model →
+  // products. Only iPhone model names carry generations; other brands
+  // keep the plain model row.
+  const modelGens = (model) => {
+    const m = String(model || '');
+    if (!/iphone/i.test(m)) return [];
+    const gens = new Set((m.match(/\d+/g) || []));
+    if (/(^|[^a-z])x[rs]?([^a-z]|$)/i.test(m.replace(/iphone/gi, ''))) gens.add('X');
+    if (/(^|[^a-z])se([^a-z]|$)/i.test(m)) gens.add('SE');
+    return [...gens];
+  };
+  const genValue = (g) => (g === 'X' ? 10 : g === 'SE' ? 0 : Number(g) || 0);
+  // Models sorted newest first, by the highest generation they cover:
+  // the eye learns where each era sits instead of scanning every tile.
+  const modelCompare = (a, b) => {
+    const va = Math.max(0, ...modelGens(a).map(genValue));
+    const vb = Math.max(0, ...modelGens(b).map(genValue));
+    return vb - va || a.localeCompare(b);
+  };
+  const posGenerations = (list, category, subcategory) => {
+    const gens = new Set();
+    posModels(list, category, subcategory).forEach((m) => modelGens(m).forEach((g) => gens.add(g)));
+    return [...gens].sort((a, b) => genValue(b) - genValue(a));
+  };
   // Text search, category, subcategory and model filters apply together;
   // an item with no category (or no subcategory, or no model) only
   // matches "All" at that level.
@@ -865,13 +897,26 @@ async function pagePOS(el) {
   };
   let activeCategory = '';
   let activeSubcategory = '';
-  let activeModel = '';
+  // null = no model pressed yet: products stay hidden until a model (or
+  // "All") is chosen, so the screen is never a wall of tiles to scan.
+  // '' = "All" pressed. A search query always shows its matches.
+  let activeModel = null;
+  let activeGen = '';
   const categories = posCategories(items);
   el.innerHTML = pageTop('Point of sale') + `<div class="pos"><div class="card">
-      <input id="q" placeholder="Scan barcode / IMEI or search products…" autofocus><div class="row" id="cats" style="margin-top:10px;flex-wrap:wrap">${['', ...categories].map((c) => `<button class="btn${c === activeCategory ? ' primary' : ''}" data-cat="${esc(c)}">${c ? esc(c) : 'All'}</button>`).join('')}</div><div class="row" id="subcats" style="margin-top:8px;flex-wrap:wrap"></div><div class="row" id="models" style="margin-top:8px;flex-wrap:wrap"></div><div class="tiles" id="tiles" style="margin-top:10px"></div></div>
+      <input id="q" placeholder="Scan barcode / IMEI or search products…" autofocus><div class="row" id="cats" style="margin-top:10px;flex-wrap:wrap">${['', ...categories].map((c) => `<button class="btn${c === activeCategory ? ' primary' : ''}" data-cat="${esc(c)}">${c ? esc(c) : 'All'}</button>`).join('')}</div><div class="row" id="subcats" style="margin-top:8px;flex-wrap:wrap"></div><div class="row" id="gens" style="margin-top:8px;flex-wrap:wrap"></div><div class="row" id="models" style="margin-top:8px;flex-wrap:wrap"></div><div class="tiles" id="tiles" style="margin-top:10px"></div></div>
     <div class="card"><h2>Sale</h2><div id="cust"></div><div class="hr"></div><div id="cart"></div></div></div>`;
   const tiles = () => {
-    const list = filterPosItems(items, $('#q').value, activeCategory, activeSubcategory, activeModel).slice(0, 60);
+    // No products before a model is pressed (when this subcategory has
+    // models): generation and model buttons first, tiles after. Typing
+    // in the search box overrides — a scan or a typed name shows its
+    // matches right away.
+    const hasModels = activeSubcategory && posModels(items, activeCategory, activeSubcategory).length;
+    if (hasModels && activeModel === null && !$('#q').value.trim()) {
+      $('#tiles').innerHTML = '<div class="muted">Pick a model above to see the products.</div>';
+      return;
+    }
+    const list = filterPosItems(items, $('#q').value, activeCategory, activeSubcategory, activeModel || '').slice(0, 60);
     // Sold devices never reach the tiles (filterPosItems hides them);
     // add() and the server still refuse one that is scanned in.
     $('#tiles').innerHTML = list.map((i) => `<button class="tile" data-id="${i.id}"><b>${esc(i.name)}</b><span class="muted small">${money(i.price)}${i.kind !== 'service' ? ` · ${i.stock} left` : ''}</span></button>`).join('') || '<div class="muted">No match</div>';
@@ -1002,20 +1047,29 @@ async function pagePOS(el) {
   // row resets the model selection and rebuilds the model row, so a
   // model from the old brand can never stay selected.
   const drawSubcats = () => {
-    activeModel = '';
+    activeModel = null;
+    activeGen = '';
     const row = $('#subcats'); if (!row) return;
     const subs = activeCategory ? posSubcategories(items, activeCategory) : [];
     row.innerHTML = subs.length ? ['', ...subs].map((s) => `<button class="btn${s === activeSubcategory ? ' primary' : ''}" data-sub="${esc(s)}">${s ? esc(s) : 'All'}</button>`).join('') : '';
     $$('[data-sub]', el).forEach((b) => (b.onclick = () => { activeSubcategory = b.dataset.sub; drawSubcats(); tiles(); }));
     drawModels();
   };
-  // Third button row, only while a subcategory is selected: the models
-  // of that subcategory, plus "All". Switching subcategory resets the
-  // model (done by drawSubcats above); switching model re-renders the
-  // tiles only.
+  // Generation row (iPhone model names only) plus the model row under
+  // it: picking a generation narrows the model buttons to the models
+  // that generation covers — a grouped model like "iPhone 13/14/16e/17e"
+  // shows under each of its generations. Models are sorted newest
+  // first. Products appear only after a model (or "All") is pressed.
   const drawModels = () => {
+    const genRow = $('#gens');
+    const gens = activeSubcategory ? posGenerations(items, activeCategory, activeSubcategory) : [];
+    if (genRow) {
+      genRow.innerHTML = gens.length > 1 ? ['', ...gens].map((g) => `<button class="btn${g === activeGen ? ' primary' : ''}" data-gen="${esc(g)}">${g ? esc(g) : 'All'}</button>`).join('') : '';
+      $$('[data-gen]', el).forEach((b) => (b.onclick = () => { activeGen = b.dataset.gen; activeModel = null; drawModels(); tiles(); }));
+    }
     const row = $('#models'); if (!row) return;
-    const models = activeSubcategory ? posModels(items, activeCategory, activeSubcategory) : [];
+    let models = activeSubcategory ? posModels(items, activeCategory, activeSubcategory) : [];
+    if (activeGen) models = models.filter((m) => modelGens(m).includes(activeGen));
     row.innerHTML = models.length ? ['', ...models].map((s) => `<button class="btn${s === activeModel ? ' primary' : ''}" data-model="${esc(s)}">${s ? esc(s) : 'All'}</button>`).join('') : '';
     $$('[data-model]', el).forEach((b) => (b.onclick = () => { activeModel = b.dataset.model; drawModels(); tiles(); }));
   };

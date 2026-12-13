@@ -25,6 +25,11 @@ test('Apple gets iPhone and iPad subcategories', () => {
   assert.ok(appJs.includes('const subcats'), 'families derived from model names');
 });
 
+test('each service line shows a stock box for its linked part', () => {
+  assert.ok(appJs.includes('Stock : ${p.part_stock}'), 'stock count box exists');
+  assert.ok(appJs.includes('<th>Stock</th>'), 'stock column exists');
+});
+
 test('each service line has its own Create ticket button', () => {
   assert.ok(appJs.includes('href="#/tickets/new?price=${p.id}">Create ticket</a>'));
 });
