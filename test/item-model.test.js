@@ -178,29 +178,30 @@ test('pagePOS: switching subcategory resets the model and redraws its row', () =
   assert.match(drawSubcats, /drawModels\(\);/);
 });
 
-test('item form: Category, Subcategory and Model are datalist inputs, not closed selects', () => {
+test('item form: Category and Subcategory are datalist inputs, Model is a chips picker', () => {
   // Still <input> elements (free typing), pointed at datalists.
   assert.match(formJs, /inp\('category', i\?\.category, 'list="itemcats"'\)/);
   assert.match(formJs, /inp\('subcategory', i\?\.subcategory, 'list="itemsubcats"'\)/);
-  assert.match(formJs, /inp\('model', i\?\.model, 'list="itemmodels"'\)/);
+  assert.match(formJs, /id="modelchips"/);
+  assert.match(formJs, /<input type="hidden" name="model"/);
   assert.doesNotMatch(formJs, /sel\('category'/);
   assert.doesNotMatch(formJs, /sel\('subcategory'/);
   assert.doesNotMatch(formJs, /sel\('model'/);
   // The datalists are built from the existing items, with the same
   // derivation as the POS.
-  assert.match(formJs, /<datalist id="itemmodels">\$\{itemModels\(items, \(i\?\.category \|\| ''\)\.trim\(\), \(i\?\.subcategory \|\| ''\)\.trim\(\)\)\.map\(\(s\) => `<option value="\$\{esc\(s\)\}">`\)\.join\(''\)\}<\/datalist>/);
+  assert.match(formJs, /data-chip=/);
 });
 
-test('item form: changing a level above refreshes the model list', () => {
+test('item form: changing a level above refreshes the model chips', () => {
   // Typing or picking a category rebuilds the subcategory and model
   // datalists; typing or picking a subcategory rebuilds the model one.
-  assert.match(formJs, /\$\('#itemmodels', m\)\.innerHTML = itemModels\(items, cat\.value\.trim\(\), sub\.value\.trim\(\)\)\.map\(\(s\) => `<option value="\$\{esc\(s\)\}">`\)\.join\(''\);/);
+  assert.match(formJs, /drawChips\(\); \};/);
   assert.match(formJs, /cat\.oninput = \(\) => \{/);
-  assert.match(formJs, /sub\.oninput = \(\) => \{/);
+  assert.match(formJs, /sub\.oninput = drawChips;/);
 });
 
 test('item form and details show the model field', () => {
-  assert.match(formJs, /field\('Model', inp\('model', i\?\.model, 'list="itemmodels"'\)\)/);
+  assert.match(formJs, /Models — check every model this item fits/);
   assert.match(js, /Model<\/td><td>\$\{esc\(i\.model\)\}<\/td>/);
 });
 

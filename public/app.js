@@ -570,11 +570,11 @@ async function editItem(i, done) {
   // models, so a brand or a model can be reused across categories.
   const itemCategories = (list) => [...new Set(list.map((x) => (x.category || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
   const itemSubcategories = (list, category) => [...new Set(list.filter((x) => !category || (x.category || '').trim() === category).map((x) => (x.subcategory || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
-  const itemModels = (list, category, subcategory) => [...new Set(list.filter((x) => (!category || (x.category || '').trim() === category) && (!subcategory || (x.subcategory || '').trim() === subcategory)).map((x) => (x.model || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  const itemModels = (list, category, subcategory) => [...new Set(list.filter((x) => (!category || (x.category || '').trim() === category) && (!subcategory || (x.subcategory || '').trim() === subcategory)).flatMap((x) => String(x.model || '').split(',').map((v) => v.trim()).filter(Boolean)))].sort((a, b) => a.localeCompare(b));
   const m = modal(`<h2>${i ? 'Edit' : 'New'} item</h2><form id="itf"><div class="grid g2">
     ${field('Name', inp('name', i?.name, 'required autofocus'))}${field('Type', sel('kind', [['part', 'Part'], ['product', 'Retail product'], ['device', 'Device (unique, serialized)'], ['service', 'Service / labor']], i?.kind || 'part'))}
     ${field('SKU (blank = auto)', inp('sku', i?.sku))}${field('Barcode', inp('barcode', i?.barcode))}
-    ${field('Category', inp('category', i?.category, 'list="itemcats"'))}${field('Subcategory', inp('subcategory', i?.subcategory, 'list="itemsubcats"'))}${field('Model', inp('model', i?.model, 'list="itemmodels"'))}${field('Supplier', inp('supplier', i?.supplier ?? (S.p4c_enabled ? 'Parts4Cells' : ''), 'list="sup"'))}
+    ${field('Category', inp('category', i?.category, 'list="itemcats"'))}${field('Subcategory', inp('subcategory', i?.subcategory, 'list="itemsubcats"'))}<div class="field" style="grid-column:1/-1"><label>Models — check every model this item fits</label><input type="hidden" name="model" value="${esc(i?.model || '')}"><div class="row" id="modelchips" style="flex-wrap:wrap"></div><div class="row" style="margin-top:8px"><input id="newmodel" placeholder="Add a model… (e.g. 18)" style="flex:1"><button type="button" class="btn" id="addmodel">Add</button></div></div>${field('Supplier', inp('supplier', i?.supplier ?? (S.p4c_enabled ? 'Parts4Cells' : ''), 'list="sup"'))}
     ${field('Supplier SKU', inp('supplier_sku', i?.supplier_sku))}${field('Low-stock level', inp('min_stock', i?.min_stock ?? 2, 'type="number" step="1"' + (i?.no_low_stock_alert ? ' disabled' : '')))}
     <div class="field"><label>&nbsp;</label><label class="check"><input type="checkbox" name="no_low_stock_alert" ${i?.no_low_stock_alert ? 'checked' : ''}> Don't alert when low on stock</label></div><div class="field"><label>&nbsp;</label><div class="small muted">For products you won't reorder: no low-stock alert, whatever the stock.</div></div>
     ${field('Cost', inp('cost', i?.cost ?? '', 'type="number" step="0.01"'))}${field('Price', inp('price', i?.price ?? '', 'type="number" step="0.01"'))}
@@ -584,15 +584,43 @@ async function editItem(i, done) {
     ${field('Grade', sel('grade', [['', '—'], ['A', 'A — excellent'], ['B', 'B — good'], ['C', 'C — acceptable']], i?.grade || ''))}${field('Color', inp('color', i?.color))}
     ${field('Storage', inp('storage', i?.storage))}
     </div></div>
-    </div><datalist id="sup">${S.p4c_enabled ? '<option value="Parts4Cells">' : ''}</datalist><datalist id="itemcats">${itemCategories(items).map((c) => `<option value="${esc(c)}">`).join('')}</datalist><datalist id="itemsubcats">${itemSubcategories(items, (i?.category || '').trim()).map((s) => `<option value="${esc(s)}">`).join('')}</datalist><datalist id="itemmodels">${itemModels(items, (i?.category || '').trim(), (i?.subcategory || '').trim()).map((s) => `<option value="${esc(s)}">`).join('')}</datalist><button class="btn primary">Save</button></form>`);
+    </div><datalist id="sup">${S.p4c_enabled ? '<option value="Parts4Cells">' : ''}</datalist><datalist id="itemcats">${itemCategories(items).map((c) => `<option value="${esc(c)}">`).join('')}</datalist><datalist id="itemsubcats">${itemSubcategories(items, (i?.category || '').trim()).map((s) => `<option value="${esc(s)}">`).join('')}</datalist><button class="btn primary">Save</button></form>`);
   // Picking or typing a category refreshes the subcategory suggestions
   // to that category's brands (all of them when the field is empty) and
   // the model suggestions to that category's models; picking or typing
   // a subcategory refreshes the model suggestions to that brand's models.
   const cat = $('[name=category]', m);
   const sub = $('[name=subcategory]', m);
-  cat.oninput = () => { $('#itemsubcats', m).innerHTML = itemSubcategories(items, cat.value.trim()).map((s) => `<option value="${esc(s)}">`).join(''); $('#itemmodels', m).innerHTML = itemModels(items, cat.value.trim(), sub.value.trim()).map((s) => `<option value="${esc(s)}">`).join(''); };
-  sub.oninput = () => { $('#itemmodels', m).innerHTML = itemModels(items, cat.value.trim(), sub.value.trim()).map((s) => `<option value="${esc(s)}">`).join(''); };
+  // Model chips: the item fits every checked model, so it shows under
+  // each of them at the till. No commas to type — the hidden field
+  // keeps the comma list the POS splits on.
+  const modelField = $('[name=model]', m);
+  let checkedModels = String(i?.model || '').split(',').map((v) => v.trim()).filter(Boolean);
+  let extraModels = [];
+  const drawChips = () => {
+    const known = [...new Set([...itemModels(items, cat.value.trim(), sub.value.trim()), ...checkedModels, ...extraModels])];
+    const val = (g) => (/^x[rs]?$/i.test(g) ? 10 : /^se$/i.test(g) ? 0 : Number(g) || Number((String(g).match(/\d+/) || [0])[0]) || 0);
+    known.sort((a, b) => val(b) - val(a) || a.localeCompare(b));
+    $('#modelchips', m).innerHTML = known.map((v) => `<button type="button" class="btn sm${checkedModels.includes(v) ? ' primary' : ''}" data-chip="${esc(v)}">${checkedModels.includes(v) ? '✓ ' : ''}${esc(v)}</button>`).join('') || '<span class="small muted">No models yet — add one below.</span>';
+    $$('[data-chip]', m).forEach((b) => (b.onclick = () => {
+      const v = b.dataset.chip;
+      checkedModels = checkedModels.includes(v) ? checkedModels.filter((x) => x !== v) : [...checkedModels, v];
+      modelField.value = checkedModels.join(',');
+      drawChips();
+    }));
+  };
+  $('#addmodel', m).onclick = () => {
+    const v = $('#newmodel', m).value.trim();
+    if (!v) return;
+    if (!extraModels.includes(v)) extraModels.push(v);
+    if (!checkedModels.includes(v)) checkedModels.push(v);
+    modelField.value = checkedModels.join(',');
+    $('#newmodel', m).value = '';
+    drawChips();
+  };
+  drawChips();
+  cat.oninput = () => { $('#itemsubcats', m).innerHTML = itemSubcategories(items, cat.value.trim()).map((s) => `<option value="${esc(s)}">`).join(''); drawChips(); };
+  sub.oninput = drawChips;
   // Device fields only apply to unique, serialized devices.
   const kindSel = $('[name=kind]', m);
   kindSel.onchange = () => { $('#devfields', m).style.display = kindSel.value === 'device' ? '' : 'none'; };
