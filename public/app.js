@@ -324,7 +324,7 @@ async function pageNewTicket(el) {
       <datalist id="brands">${['Apple', 'Samsung', 'Google', 'Motorola', 'OnePlus', 'LG', 'Huawei', 'Xiaomi', 'Dell', 'HP', 'Lenovo'].map((b) => `<option value="${b}">`).join('')}</datalist>
       ${(S.ticket_custom_fields || []).length ? `<div class="grid g3">${customInputs()}</div>` : ''}
       ${field('Problem described by customer', '<textarea name="issue" required></textarea>')}
-      ${prices.length ? field('Quick pick from price list', `<select id="pp"><option value="">—</option>${prices.map((p) => `<option value="${p.id}">${esc(p.brand)} ${esc(p.model)} – ${esc(p.repair)} (${money(p.price)})</option>`).join('')}</select>`) : ''}
+      ${prices.length ? field('Quick pick from price list', '<input id="ppq" placeholder="Search prices… e.g. iPhone 13 screen" autocomplete="off"><div id="ppres"></div>') : ''}
     </div>
     <div class="card"><h2>Pre-repair checklist</h2><div class="checks">${S.checklist.map((c, i) => `<label class="check"><input type="checkbox" name="chk_${i}"> ${esc(c)}</label>`).join('')}</div></div>
   </div><div class="grid">
@@ -343,16 +343,38 @@ async function pageNewTicket(el) {
     $('#chg').onclick = () => customerPicker($('#cust'), showCustomer);
   };
   customer ? showCustomer(customer) : customerPicker($('#cust'), showCustomer);
-  if ($('#pp')) $('#pp').onchange = (e) => {
-    const p = prices.find((x) => x.id == e.target.value);
-    if (!p) { const f = $('#tf'); delete f.dataset.price; delete f.dataset.priceItem; delete f.dataset.priceDesc; return; }
-    const f = $('#tf'); f.brand.value = p.brand; f.model.value = p.model; f.estimate.value = p.price; f.warranty_days.value = p.warranty_days;
+  // One place fills the form from a price-list entry: the quick-pick
+  // search below and the Repair Prices "Create ticket" buttons
+  // (#/tickets/new?price=ID) both land here.
+  const applyPrice = (p) => {
+    const f = $('#tf');
+    if (!p) { delete f.dataset.price; delete f.dataset.priceItem; delete f.dataset.priceDesc; return; }
+    f.brand.value = p.brand; f.model.value = p.model; f.estimate.value = p.price; f.warranty_days.value = p.warranty_days;
     const rt = (S.repair_types || []).find((x) => x.toLowerCase() === p.repair.toLowerCase()) || (S.repair_types || []).find((x) => p.repair.toLowerCase().includes(x.toLowerCase().split(' ')[0]));
     // Tick the quick-picked type without unticking any the shop already
     // chose (e.g. battery ticked by hand, then screen from the price list).
     if (rt) { const box = $$('[data-repair-type]', f).find((x) => x.value === rt); if (box) box.checked = true; }
     if (!f.issue.value) f.issue.value = p.repair; f.dataset.priceItem = p.item_id || ''; f.dataset.priceDesc = `${p.repair} – ${p.brand} ${p.model}`; f.dataset.price = p.price;
   };
+  if ($('#ppq')) {
+    // Search instead of one giant dropdown: with hundreds of prices the
+    // select was unusable at the counter. Every typed word must match.
+    $('#ppq').oninput = () => {
+      const words = $('#ppq').value.toLowerCase().split(/\s+/).filter(Boolean);
+      if (!words.length) { $('#ppres').innerHTML = ''; return; }
+      const hits = prices.filter((p) => words.every((w) => `${p.brand} ${p.model} ${p.repair}`.toLowerCase().includes(w))).slice(0, 12);
+      $('#ppres').innerHTML = hits.length
+        ? `<div class="ppmenu">${hits.map((p) => `<button type="button" class="ppopt" data-pp="${p.id}">${esc(p.brand)} ${esc(p.model)} – ${esc(p.repair)} <b>${money(p.price)}</b></button>`).join('')}</div>`
+        : '<div class="muted small" style="margin-top:6px">No price matches.</div>';
+      $$('[data-pp]', el).forEach((b) => (b.onclick = () => {
+        const p = prices.find((x) => x.id == b.dataset.pp);
+        applyPrice(p);
+        $('#ppq').value = `${p.brand} ${p.model} – ${p.repair} (${money(p.price)})`;
+        $('#ppres').innerHTML = '';
+      }));
+    };
+  }
+  if (pre.get('price')) applyPrice(prices.find((x) => x.id == pre.get('price')));
   $('#tf').onsubmit = act(async (e) => {
     if (!customer) throw new Error('Pick or create a customer first');
     const f = form(e.target);
@@ -768,12 +790,32 @@ async function pageItem(el, id) {
 // ------------------------------------------------------------------ repair price list
 async function pagePrices(el) {
   const rows = await GET('/prices');
+  // Drill-down by buttons, same as the register: brand, then model, then
+  // the model's services, each with its own Create ticket button. The
+  // filter box still searches everything at once when something is typed.
+  let brand = null, model = null;
   el.innerHTML = pageTop('Repair price list', isRole('manager') ? '<button class="btn primary" id="new">+ Add price</button>' : '') + `
-    <div class="card"><p class="muted small" style="margin-top:0">Used for quick quotes at check-in and by AI assistants connected over MCP.</p><input id="q" placeholder="Filter…"><div id="res" style="margin-top:10px"></div></div>`;
+    <div class="card"><p class="muted small" style="margin-top:0">Used for quick quotes at check-in and by AI assistants connected over MCP.</p><input id="q" placeholder="Search all prices…"><div id="res" style="margin-top:10px"></div></div>`;
+  const serviceRows = (list, showDevice) => list.length ? `<table><tr>${showDevice ? '<th>Device</th>' : ''}<th>Repair</th><th>Linked part</th><th class="right">Price</th><th></th></tr>${list.map((p) => `<tr>${showDevice ? `<td>${esc(p.brand)} ${esc(p.model)}</td>` : ''}<td>${esc(p.repair)}${p.minutes ? ` <span class="muted small">${p.minutes} min</span>` : ''}</td><td>${esc(p.part_name || '')}${p.part_name ? ` <span class="pill ${p.part_stock > 0 ? 'ok' : 'bad'}">${p.part_stock}</span>` : ''}</td><td class="right">${money(p.price)}</td><td class="right"><a class="btn sm primary" href="#/tickets/new?price=${p.id}">Create ticket</a>${isRole('manager') ? ` <button class="btn sm" data-e="${p.id}">Edit</button> <button class="btn sm danger" data-d="${p.id}">✕</button>` : ''}</td></tr>`).join('')}</table>` : '<div class="empty">No prices yet.</div>';
+  const tiles = (names, attr) => `<div class="tiles">${names.map((n) => `<button class="tile" ${attr}="${esc(n)}"><b>${esc(n)}</b></button>`).join('')}</div>`;
   const draw = () => {
-    const q = $('#q').value.toLowerCase();
-    const list = rows.filter((p) => `${p.brand} ${p.model} ${p.repair}`.toLowerCase().includes(q));
-    $('#res').innerHTML = list.length ? `<table><tr><th>Device</th><th>Repair</th><th>Linked part</th><th class="right">Price</th><th></th></tr>${list.map((p) => `<tr><td>${esc(p.brand)} ${esc(p.model)}</td><td>${esc(p.repair)}</td><td>${esc(p.part_name || '')}${p.part_name ? ` <span class="pill ${p.part_stock > 0 ? 'ok' : 'bad'}">${p.part_stock}</span>` : ''}</td><td class="right">${money(p.price)}</td><td class="right">${isRole('manager') ? `<button class="btn sm" data-e="${p.id}">Edit</button> <button class="btn sm danger" data-d="${p.id}">✕</button>` : ''}</td></tr>`).join('')}</table>` : '<div class="empty">No prices yet.</div>';
+    const q = $('#q').value.toLowerCase().trim();
+    if (q) {
+      const words = q.split(/\s+/);
+      $('#res').innerHTML = serviceRows(rows.filter((p) => words.every((w) => `${p.brand} ${p.model} ${p.repair}`.toLowerCase().includes(w))), true);
+    } else if (!brand) {
+      const brands = [...new Set(rows.map((p) => p.brand))].sort((a, b) => a.localeCompare(b));
+      $('#res').innerHTML = brands.length ? tiles(brands, 'data-brand') : '<div class="empty">No prices yet.</div>';
+    } else if (!model) {
+      const models = [...new Set(rows.filter((p) => p.brand === brand).map((p) => p.model))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+      $('#res').innerHTML = `<div class="row" style="margin-bottom:10px"><button class="btn sm" id="back">← All brands</button><b>${esc(brand)}</b></div>` + tiles(models, 'data-model');
+    } else {
+      const list = rows.filter((p) => p.brand === brand && p.model === model);
+      $('#res').innerHTML = `<div class="row" style="margin-bottom:10px"><button class="btn sm" id="back">← ${esc(brand)} models</button><b>${esc(brand)} ${esc(model)}</b></div>` + serviceRows(list, false);
+    }
+    $$('[data-brand]', el).forEach((b) => (b.onclick = () => { brand = b.dataset.brand; model = null; draw(); }));
+    $$('[data-model]', el).forEach((b) => (b.onclick = () => { model = b.dataset.model; draw(); }));
+    if ($('#back')) $('#back').onclick = () => { if (model) model = null; else brand = null; draw(); };
     $$('[data-e]', el).forEach((b) => (b.onclick = () => editPrice(rows.find((p) => p.id == b.dataset.e))));
     $$('[data-d]', el).forEach((b) => (b.onclick = act(async () => { await DEL('/prices/' + b.dataset.d); pagePrices(el); })));
   };
