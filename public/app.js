@@ -717,10 +717,11 @@ async function stockCount() {
     closeModal(); toast(`${counts.length} items adjusted`); route();
   });
 }
-// "Find on supplier": search links to the shop's own suppliers, next to
-// the Parts4Cells button on the item page. A supplier SKU only means
-// something at the supplier it came from, so choosing another supplier
-// searches by item name instead. URL formats verified 2026-12-12
+// "Find on supplier": search links to the shop's own suppliers on the
+// item page (Malek had the Parts4Cells button removed from there; the
+// Parts4Cells integration itself stays on elsewhere in the app). Malek wants the SKU searched
+// at every supplier (supplier SKU first, then the shop SKU), with the
+// item name only as a last resort. URL formats verified 2026-12-12
 // (MobileSentrix and Wplus by live search, MK Mobile is WooCommerce).
 const SUPPLIER_SEARCH = [
   { name: 'MobileSentrix', url: (q) => `https://www.mobilesentrix.ca/catalogsearch/result/?q=${encodeURIComponent(q)}` },
@@ -730,15 +731,12 @@ const SUPPLIER_SEARCH = [
     return `https://wplus.ca/products/search/?s=${encodeURIComponent(q).replace(/%20/g, '+')}&activeFilters=${encodeURIComponent(encodeURIComponent(JSON.stringify(f)))}`;
   } },
 ];
-const supplierKey = (s) => (s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 function supplierSearchUrl(item, supplier) {
-  const own = supplierKey(item.supplier) === supplierKey(supplier.name);
-  return supplier.url(own && item.supplier_sku ? item.supplier_sku : item.name);
+  return supplier.url(item.supplier_sku || item.sku || item.name);
 }
 async function pageItem(el, id) {
   const i = await GET('/items/' + id);
-  const p4c = S.p4c_enabled && i.kind !== 'service' ? (S.p4c_search_url || '').replace('{query}', encodeURIComponent(i.supplier_sku || i.name)) : '';
-  el.innerHTML = pageTop(esc(i.name), `${p4c ? `<a class="btn" target="_blank" rel="noopener" href="${esc(p4c)}">Find on Parts4Cells ↗</a>` : ''}${i.kind !== 'service' ? `<span class="supfind"><button class="btn" id="supfind">Find on supplier ▾</button><span class="supmenu" id="supmenu" hidden>${SUPPLIER_SEARCH.map((s) => `<a target="_blank" rel="noopener" href="${esc(supplierSearchUrl(i, s))}">${esc(s.name)} ↗</a>`).join('')}</span></span>` : ''}${i.kind === 'device' ? `<button class="btn" id="dlabel">Print label</button>` : ''}${isRole('manager') ? `<button class="btn" id="adj">Adjust stock</button><button class="btn" id="ser">Add serials</button><button class="btn" id="edit">Edit</button><button class="btn danger" id="del">Archive</button>` : ''}`) + `
+  el.innerHTML = pageTop(esc(i.name), `${i.kind !== 'service' ? `<span class="supfind"><button class="btn" id="supfind">Find on supplier ▾</button><span class="supmenu" id="supmenu" hidden>${SUPPLIER_SEARCH.map((s) => `<a target="_blank" rel="noopener" href="${esc(supplierSearchUrl(i, s))}">${esc(s.name)} ↗</a>`).join('')}</span></span>` : ''}${i.kind === 'device' ? `<button class="btn" id="dlabel">Print label</button>` : ''}${isRole('manager') ? `<button class="btn" id="adj">Adjust stock</button><button class="btn" id="ser">Add serials</button><button class="btn" id="edit">Edit</button><button class="btn danger" id="del">Archive</button>` : ''}`) + `
   <div class="grid g4"><div class="card stat"><div class="n">${i.kind === 'service' ? '—' : i.stock}</div><div class="l">In stock${i.kind === 'device' || i.kind === 'service' ? '' : i.no_low_stock_alert ? ' (no low-stock alert)' : ` (alert at ${i.min_stock})`}</div></div>
     <div class="card stat"><div class="n">${money(i.price)}</div><div class="l">Price</div></div><div class="card stat"><div class="n">${money(i.cost)}</div><div class="l">Cost</div></div>
     <div class="card stat"><div class="n">${i.price ? Math.round(((i.price - i.cost) / i.price) * 100) : 0}%</div><div class="l">Margin</div></div></div>
