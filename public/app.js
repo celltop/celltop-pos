@@ -141,15 +141,15 @@ function downloadLabel(i) {
   const x = c.getContext('2d');
   x.fillStyle = '#fff'; x.fillRect(0, 0, 800, 600);
   x.fillStyle = '#000'; x.textAlign = 'center';
-  x.font = `bold ${model.length > 18 ? 52 : model.length > 14 ? 64 : 78}px Arial`;
-  x.fillText(model, 400, 92);
-  let y = 92;
-  if (sub) { x.font = 'bold 54px Arial'; y += 72; x.fillText(sub, 400, y); }
+  x.font = `bold ${model.length > 18 ? 62 : model.length > 14 ? 76 : 92}px Arial`;
+  x.fillText(model, 400, 105);
+  let y = 105;
+  if (sub) { x.font = 'bold 64px Arial'; y += 80; x.fillText(sub, 400, y); }
   if (serial && typeof encode128 === 'function' && typeof CODE128_PATTERNS !== 'undefined') {
     try {
       const values = encode128(serial);
       const modules = values.reduce((a, v) => a + CODE128_PATTERNS[v].split('').reduce((b, d) => b + Number(d), 0), 20);
-      const unit = 720 / modules; let bx = 40; const by = y + 36;
+      const unit = 740 / modules; let bx = (800 - modules * unit) / 2 + 10 * unit; const by = y + 30;
       for (const v of values) {
         const widths = CODE128_PATTERNS[v];
         for (let k = 0; k < widths.length; k++) {
@@ -158,10 +158,10 @@ function downloadLabel(i) {
           bx += w;
         }
       }
-      x.font = '44px Arial'; x.fillText(serial, 400, by + 205);
+      x.font = '50px Arial'; x.fillText(serial, 400, by + 215);
     } catch { x.font = '44px Arial'; x.fillText(serial, 400, y + 90); }
   }
-  x.font = 'bold 84px Arial'; x.fillText(money(i.price), 400, 572);
+  x.font = 'bold 100px Arial'; x.fillText(money(i.price), 400, 548);
   const a = document.createElement('a');
   a.href = c.toDataURL('image/png');
   a.download = `label-${serial || i.id}.png`;
