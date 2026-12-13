@@ -162,8 +162,8 @@ test('pagePOS renders the model row under the subcategory row', () => {
   // Clicking a model selects it, marks it active and re-renders.
   assert.match(posJs, /activeModel = b\.dataset\.model; drawModels\(\); tiles\(\);/);
   // "All" is active by default at all three levels.
-  assert.match(posJs, /let activeCategory = '';/);
-  assert.match(posJs, /let activeSubcategory = '';/);
+  assert.match(posJs, /let activeCategory = null;/);
+  assert.match(posJs, /let activeSubcategory = null;/);
   assert.match(posJs, /let activeModel = null;/);
   // The tile list goes through the combined filter.
   assert.match(posJs, /filterPosItems\(items, \$\('#q'\)\.value, activeCategory, activeSubcategory, activeModel || ''\)/);

@@ -126,10 +126,10 @@ test('pagePOS renders the subcategory row under the category row', () => {
   // Clicking a subcategory selects it, marks it active and re-renders.
   assert.match(posJs, /activeSubcategory = b\.dataset\.sub; drawSubcats\(\); tiles\(\);/);
   // Switching category resets the subcategory and rebuilds both rows.
-  assert.match(posJs, /activeCategory = b\.dataset\.cat; activeSubcategory = ''; drawCats\(\); drawSubcats\(\); tiles\(\);/);
+  assert.match(posJs, /activeCategory = b\.dataset\.cat; activeSubcategory = null; drawCats\(\); drawSubcats\(\); tiles\(\);/);
   // "All" is active by default at both levels.
-  assert.match(posJs, /let activeCategory = '';/);
-  assert.match(posJs, /let activeSubcategory = '';/);
+  assert.match(posJs, /let activeCategory = null;/);
+  assert.match(posJs, /let activeSubcategory = null;/);
   // The tile list goes through the combined filter (model level added later).
   assert.match(posJs, /filterPosItems\(items, \$\('#q'\)\.value, activeCategory, activeSubcategory, activeModel || ''\)/);
 });

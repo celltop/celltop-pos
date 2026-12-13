@@ -906,8 +906,10 @@ async function pagePOS(el) {
     // which refuses it with a toast.
     return list.filter((i) => !(i.kind === 'device' && i.stock <= 0) && (!category || (i.category || '').trim() === category) && (!subcategory || (i.subcategory || '').trim() === subcategory) && (!model || itemModels(i).includes(model)) && (!q || `${i.name} ${i.sku} ${i.barcode} ${i.category} ${(i.serials || []).join(' ')}`.toLowerCase().includes(q)));
   };
-  let activeCategory = '';
-  let activeSubcategory = '';
+  // null = nothing pressed yet at that level ('' = "All" pressed):
+  // no button looks selected and no products show until he chooses.
+  let activeCategory = null;
+  let activeSubcategory = null;
   // null = no model pressed yet: products stay hidden until a model (or
   // "All") is chosen, so the screen is never a wall of tiles to scan.
   // '' = "All" pressed. A search query always shows its matches.
@@ -921,12 +923,15 @@ async function pagePOS(el) {
     // models): generation and model buttons first, tiles after. Typing
     // in the search box overrides — a scan or a typed name shows its
     // matches right away.
-    const hasModels = activeSubcategory && posModels(items, activeCategory, activeSubcategory).length;
-    if (hasModels && activeModel === null && !$('#q').value.trim()) {
-      $('#tiles').innerHTML = '<div class="muted">Pick a model above to see the products.</div>';
-      return;
+    if (!$('#q').value.trim()) {
+      const subs = activeCategory ? posSubcategories(items, activeCategory) : [];
+      const hasModels = activeSubcategory && posModels(items, activeCategory, activeSubcategory).length;
+      const prompt = activeCategory === null ? 'Pick a category above to start.'
+        : subs.length && activeSubcategory === null ? 'Pick a brand above.'
+        : hasModels && activeModel === null ? 'Pick a model above to see the products.' : '';
+      if (prompt) { $('#tiles').innerHTML = `<div class="muted">${prompt}</div>`; return; }
     }
-    const list = filterPosItems(items, $('#q').value, activeCategory, activeSubcategory, activeModel || '').slice(0, 60);
+    const list = filterPosItems(items, $('#q').value, activeCategory || '', activeSubcategory || '', activeModel || '').slice(0, 60);
     // Sold devices never reach the tiles (filterPosItems hides them);
     // add() and the server still refuse one that is scanned in.
     $('#tiles').innerHTML = list.map((i) => `<button class="tile" data-id="${i.id}"><b>${esc(i.name)}</b><span class="muted small">${money(i.price)}${i.kind !== 'service' ? ` · ${i.stock} left` : ''}</span></button>`).join('') || '<div class="muted">No match</div>';
@@ -1074,7 +1079,7 @@ async function pagePOS(el) {
     row.innerHTML = models.length ? ['', ...models].map((s) => `<button class="btn${s === activeModel ? ' primary' : ''}" data-model="${esc(s)}">${s ? esc(s) : 'All'}</button>`).join('') : '';
     $$('[data-model]', el).forEach((b) => (b.onclick = () => { activeModel = b.dataset.model; drawModels(); tiles(); }));
   };
-  $$('[data-cat]', el).forEach((b) => (b.onclick = () => { activeCategory = b.dataset.cat; activeSubcategory = ''; drawCats(); drawSubcats(); tiles(); }));
+  $$('[data-cat]', el).forEach((b) => (b.onclick = () => { activeCategory = b.dataset.cat; activeSubcategory = null; drawCats(); drawSubcats(); tiles(); }));
   $('#q').oninput = tiles;
   $('#q').onkeydown = (e) => { if (e.key === 'Enter') { const code = e.target.value.trim(); const hit = items.find((i) => i.barcode === code || i.sku === code || (i.serials || []).includes(code)); if (hit) { add(hit); e.target.value = ''; tiles(); } } };
   showCust(null); drawSubcats(); tiles(); draw();
