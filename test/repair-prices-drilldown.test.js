@@ -20,6 +20,11 @@ test('prices page drills down brand, then model, then services', () => {
   assert.ok(appJs.includes('← All brands'), 'back to brands exists');
 });
 
+test('Apple gets iPhone and iPad subcategories', () => {
+  assert.ok(appJs.includes('data-sub'), 'subcategory tiles exist');
+  assert.ok(appJs.includes('const subcats'), 'families derived from model names');
+});
+
 test('each service line has its own Create ticket button', () => {
   assert.ok(appJs.includes('href="#/tickets/new?price=${p.id}">Create ticket</a>'));
 });

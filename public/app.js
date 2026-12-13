@@ -791,13 +791,18 @@ async function pageItem(el, id) {
 async function pagePrices(el) {
   const rows = await GET('/prices');
   // Drill-down by buttons, same as the register: brand, then model, then
-  // the model's services, each with its own Create ticket button. The
-  // filter box still searches everything at once when something is typed.
-  let brand = null, model = null;
+  // the model's services, each with its own Create ticket button. When a
+  // brand's models fall into families (Apple: iPhone, iPad), a subcategory
+  // level appears between brand and model. The filter box still searches
+  // everything at once when something is typed.
+  let brand = null, sub = null, model = null;
   el.innerHTML = pageTop('Repair price list', isRole('manager') ? '<button class="btn primary" id="new">+ Add price</button>' : '') + `
     <div class="card"><p class="muted small" style="margin-top:0">Used for quick quotes at check-in and by AI assistants connected over MCP.</p><input id="q" placeholder="Search all prices…"><div id="res" style="margin-top:10px"></div></div>`;
   const serviceRows = (list, showDevice) => list.length ? `<table><tr>${showDevice ? '<th>Device</th>' : ''}<th>Repair</th><th>Linked part</th><th class="right">Price</th><th></th></tr>${list.map((p) => `<tr>${showDevice ? `<td>${esc(p.brand)} ${esc(p.model)}</td>` : ''}<td>${esc(p.repair)}${p.minutes ? ` <span class="muted small">${p.minutes} min</span>` : ''}</td><td>${esc(p.part_name || '')}${p.part_name ? ` <span class="pill ${p.part_stock > 0 ? 'ok' : 'bad'}">${p.part_stock}</span>` : ''}</td><td class="right">${money(p.price)}</td><td class="right"><a class="btn sm primary" href="#/tickets/new?price=${p.id}">Create ticket</a>${isRole('manager') ? ` <button class="btn sm" data-e="${p.id}">Edit</button> <button class="btn sm danger" data-d="${p.id}">✕</button>` : ''}</td></tr>`).join('')}</table>` : '<div class="empty">No prices yet.</div>';
   const tiles = (names, attr) => `<div class="tiles">${names.map((n) => `<button class="tile" ${attr}="${esc(n)}"><b>${esc(n)}</b></button>`).join('')}</div>`;
+  // Model families inside a brand, from the first word of the model name
+  // (iPhone 13, iPad Mini 4). One family means no subcategory level.
+  const subcats = () => [...new Set(rows.filter((p) => p.brand === brand).map((p) => p.model.split(' ')[0]))].sort((a, b) => a.localeCompare(b));
   const draw = () => {
     const q = $('#q').value.toLowerCase().trim();
     if (q) {
@@ -806,16 +811,19 @@ async function pagePrices(el) {
     } else if (!brand) {
       const brands = [...new Set(rows.map((p) => p.brand))].sort((a, b) => a.localeCompare(b));
       $('#res').innerHTML = brands.length ? tiles(brands, 'data-brand') : '<div class="empty">No prices yet.</div>';
+    } else if (!sub && subcats().length > 1) {
+      $('#res').innerHTML = `<div class="row" style="margin-bottom:10px"><button class="btn sm" id="back">← All brands</button><b>${esc(brand)}</b></div>` + tiles(subcats(), 'data-sub');
     } else if (!model) {
-      const models = [...new Set(rows.filter((p) => p.brand === brand).map((p) => p.model))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-      $('#res').innerHTML = `<div class="row" style="margin-bottom:10px"><button class="btn sm" id="back">← All brands</button><b>${esc(brand)}</b></div>` + tiles(models, 'data-model');
+      const models = [...new Set(rows.filter((p) => p.brand === brand && (!sub || p.model.startsWith(sub + ' ') || p.model === sub)).map((p) => p.model))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+      $('#res').innerHTML = `<div class="row" style="margin-bottom:10px"><button class="btn sm" id="back">← ${esc(sub || brand)}</button><b>${esc(brand)}${sub ? ' ' + esc(sub) : ''}</b></div>` + tiles(models, 'data-model');
     } else {
       const list = rows.filter((p) => p.brand === brand && p.model === model);
-      $('#res').innerHTML = `<div class="row" style="margin-bottom:10px"><button class="btn sm" id="back">← ${esc(brand)} models</button><b>${esc(brand)} ${esc(model)}</b></div>` + serviceRows(list, false);
+      $('#res').innerHTML = `<div class="row" style="margin-bottom:10px"><button class="btn sm" id="back">← ${esc(sub || brand)} models</button><b>${esc(brand)} ${esc(model)}</b></div>` + serviceRows(list, false);
     }
-    $$('[data-brand]', el).forEach((b) => (b.onclick = () => { brand = b.dataset.brand; model = null; draw(); }));
+    $$('[data-brand]', el).forEach((b) => (b.onclick = () => { brand = b.dataset.brand; sub = null; model = null; draw(); }));
+    $$('[data-sub]', el).forEach((b) => (b.onclick = () => { sub = b.dataset.sub; model = null; draw(); }));
     $$('[data-model]', el).forEach((b) => (b.onclick = () => { model = b.dataset.model; draw(); }));
-    if ($('#back')) $('#back').onclick = () => { if (model) model = null; else brand = null; draw(); };
+    if ($('#back')) $('#back').onclick = () => { if (model) model = null; else if (sub) sub = null; else brand = null; draw(); };
     $$('[data-e]', el).forEach((b) => (b.onclick = () => editPrice(rows.find((p) => p.id == b.dataset.e))));
     $$('[data-d]', el).forEach((b) => (b.onclick = act(async () => { await DEL('/prices/' + b.dataset.d); pagePrices(el); })));
   };
