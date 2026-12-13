@@ -68,10 +68,31 @@ const field = (label, input) => `<div class="field"><label>${esc(label)}</label>
 const inp = (name, value = '', attrs = '') => `<input name="${name}" value="${esc(value)}" ${attrs}>`;
 const sel = (name, opts, value) => `<select name="${name}">${opts.map((o) => { const [v, l] = Array.isArray(o) ? o : [o, o]; return `<option value="${esc(v)}" ${String(v) === String(value ?? '') ? 'selected' : ''}>${esc(l)}</option>`; }).join('')}</select>`;
 const dur = (min) => { const m = Math.round(min || 0); return m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`; };
-const repairTypeSel = (value = '') => sel('repair_type', [['', '— choose —'], ...(S.repair_types || []).map((x) => [x, x]), ...(value && !(S.repair_types || []).includes(value) ? [[value, value]] : [])], value);
+// Repair types are multi-select (screen + battery on one ticket):
+// checkboxes, not a dropdown. A type stored on the ticket but since
+// removed from Settings still shows, checked, so editing keeps it.
+const ticketRepairTypes = (t) => (Array.isArray(t?.repair_types) ? t.repair_types : t?.repair_type ? [t.repair_type] : []);
+const repairTypeChecks = (selected = []) => {
+  const opts = [...(S.repair_types || []), ...selected.filter((x) => !(S.repair_types || []).includes(x))];
+  return opts.length
+    ? `<div class="checks">${opts.map((x) => `<label class="check"><input type="checkbox" data-repair-type value="${esc(x)}" ${selected.includes(x) ? 'checked' : ''}> ${esc(x)}</label>`).join('')}</div>`
+    : '<div class="muted small">No repair types configured (Settings → Tickets).</div>';
+};
+const readRepairTypes = (root) => $$('[data-repair-type]:checked', root).map((x) => x.value);
+const repairTypePills = (t) => ticketRepairTypes(t).map((x) => `<span class="pill brand">${esc(x)}</span>`).join(' ');
 const customInputs = (values = {}) => (S.ticket_custom_fields || []).map((k, i) => field(k, `<input data-custom="${esc(k)}" value="${esc(values[k] || '')}">`)).join('');
 const readCustom = (root) => Object.fromEntries($$('[data-custom]', root).map((x) => [x.dataset.custom, x.value.trim()]).filter(([, v]) => v));
-const PAY_METHODS = [['cash', 'Cash'], ['card', 'Card'], ['transfer', 'Bank transfer'], ['other', 'Other']];
+const PAY_METHODS = [['cash', 'Cash'], ['debit', 'Debit'], ['credit', 'Credit'], ['transfer', 'Bank transfer'], ['other', 'Other']];
+// Every method a payment can carry, for the Take payment modal (deposits
+// never use store credit, so PAY_METHODS above leaves it out).
+const PAY_METHODS_FULL = [...PAY_METHODS.slice(0, 4), ['store_credit', 'Store credit'], ['other', 'Other']];
+// Payment method labels, old and new: 'card' only survives on invoices paid
+// before Debit/Credit replaced it at the till — it still renders as Card.
+const PAY_LABELS = { cash: 'Cash', debit: 'Debit', credit: 'Credit', card: 'Card', transfer: 'Bank transfer', store_credit: 'Store credit', other: 'Other' };
+const payLabel = (m) => PAY_LABELS[m] || (m ? m[0].toUpperCase() + m.slice(1) : '');
+// Split payment at the till: the Cash + Debit + Credit amounts must add up
+// to the sale total (within half a cent) or Confirm stays disabled.
+const splitRemaining = (total, cash, debit, credit) => (Number(total) || 0) - (Number(cash) || 0) - (Number(debit) || 0) - (Number(credit) || 0);
 function statusPill(s) {
   const map = { 'Ready for pickup': 'ok', Completed: 'ok', Cancelled: '', 'Waiting for parts': 'warn', 'Waiting for approval': 'warn', New: 'brand', paid: 'ok', partial: 'warn', unpaid: 'bad', void: '', draft: '', ordered: 'warn', received: 'ok' };
   return `<span class="pill ${map[s] ?? ''}">${esc(s)}</span>`;
@@ -81,6 +102,30 @@ function printHTML(html, cls = '') {
   if (!p) { p = document.createElement('div'); p.id = 'print-area'; document.body.appendChild(p); }
   p.className = cls; p.innerHTML = html;
   setTimeout(() => window.print(), 50);
+}
+// 40 x 30 mm price label for a device for sale, laid out like the shop's
+// hand-made ones: model big, storage + battery, IMEI barcode (scannable
+// at the register to add the phone to the cart), price big.
+function deviceLabel(i) {
+  const serials = i.serials || [];
+  const serial = (serials.find((s) => s.status !== 'sold') || serials[0] || {}).serial || '';
+  const model = i.model || i.name || '';
+  const sub = [i.storage, i.battery_pct === null || i.battery_pct === undefined ? '' : `${i.battery_pct}%`].filter(Boolean).join('  ');
+  const modelSize = model.length > 18 ? 9 : model.length > 15 ? 10.5 : model.length > 12 ? 12.5 : 15;
+  // Never let a missing/failed barcode script kill the whole print:
+  // a tab opened before code128.js existed would otherwise make the
+  // Print label click do nothing at all. Label still prints, serial
+  // number as text only.
+  let barcode = '';
+  if (serial && typeof code128SVG === 'function') {
+    try { barcode = code128SVG(serial); } catch { barcode = ''; }
+  }
+  return `<div class="devlabel">
+    <div class="dl-model" style="font-size:${modelSize}pt">${esc(model)}</div>
+    ${sub ? `<div class="dl-sub">${esc(sub)}</div>` : ''}
+    ${serial ? `${barcode ? `<div class="dl-bar">${barcode}</div>` : ''}<div class="dl-serial">${esc(serial)}</div>` : ''}
+    <div class="dl-price">${money(i.price)}</div>
+  </div>`;
 }
 
 // ------------------------------------------------------------------ boot & auth
@@ -173,11 +218,12 @@ const pageTop = (title, actions = '') => `<div class="top"><div class="row"><but
 async function pageDashboard(el) {
   const x = await GET('/dashboard');
   el.innerHTML = pageTop('Dashboard', `<a class="btn primary" href="#/tickets/new">+ New ticket</a><a class="btn" href="#/pos">New sale</a>`) + `
-  <div class="grid g4">
+  <div class="grid g5">
     <div class="card stat"><div class="n">${x.open_tickets}</div><div class="l">Open tickets</div></div>
     <div class="card stat ${x.overdue ? 'alert' : ''}"><div class="n">${x.overdue}</div><div class="l">Overdue</div></div>
     <div class="card stat"><div class="n">${x.ready_for_pickup}</div><div class="l">Ready for pickup</div></div>
     <div class="card stat"><div class="n">${money(x.today_revenue)}</div><div class="l">Sales today</div></div>
+    <div class="card stat"><div class="n">${money(x.today_received)}</div><div class="l">Received today</div></div>
   </div>
   <div class="split" style="margin-top:14px">
     <div class="card"><h2>Open repairs</h2>${ticketTable(x.recent)}<div style="margin-top:8px"><a href="#/tickets">All tickets →</a></div></div>
@@ -195,7 +241,7 @@ function ticketTable(rows) {
   if (!rows.length) return '<div class="empty">No tickets.</div>';
   return `<div class="table-wrap"><table><tr><th>Ticket</th><th>Customer</th><th>Device</th><th>Status</th><th>Due</th><th>Tech</th></tr>
     ${rows.map((t) => `<tr class="click ${t.overdue ? 'overdue' : ''}" data-href="#/tickets/${t.id}"><td class="mono">${esc(t.number)}</td><td>${esc(t.customer_name)}<div class="small muted">${esc(t.customer_phone)}</div></td>
-      <td>${esc([t.brand, t.model].join(' ').trim() || t.device_type)}<div class="small muted">${esc((t.issue || '').slice(0, 60))}</div></td><td>${statusPill(t.status)}</td>
+      <td>${esc([t.brand, t.model].join(' ').trim() || t.device_type)}<div class="small muted">${esc((t.issue || '').slice(0, 60))}</div>${ticketRepairTypes(t).length ? `<div>${repairTypePills(t)}</div>` : ''}</td><td>${statusPill(t.status)}</td>
       <td>${t.overdue ? `<span class="pill bad">${d(t.due_date)}</span>` : d(t.due_date)}</td><td>${esc(t.assigned_name || '')}</td></tr>`).join('')}</table></div>`;
 }
 const bindRows = (el) => $$('tr[data-href]', el).forEach((tr) => (tr.onclick = () => (location.hash = tr.dataset.href)));
@@ -231,7 +277,7 @@ function kanban(rows) {
   const statuses = S.ticket_statuses.filter((s) => !S.closed_statuses.includes(s) || rows.some((r) => r.status === s));
   return `<div class="kanban">${statuses.map((s) => { const list = rows.filter((r) => r.status === s); return `<div class="lane" data-status="${esc(s)}"><h3><span>${esc(s)}</span><span>${list.length}</span></h3>
     ${list.map((t) => `<div class="kcard ${t.overdue ? 'overdue' : ''}" draggable="true" data-id="${t.id}"><div class="row" style="justify-content:space-between"><a class="mono" href="#/tickets/${t.id}">${esc(t.number)}</a><span class="small muted">${d(t.due_date)}</span></div>
-      <div><b>${esc([t.brand, t.model].join(' ').trim())}</b></div><div class="small muted">${esc(t.customer_name)} · ${esc((t.issue || '').slice(0, 40))}</div></div>`).join('')}</div>`; }).join('')}</div>`;
+      <div><b>${esc([t.brand, t.model].join(' ').trim())}</b></div><div class="small muted">${esc(t.customer_name)} · ${esc((t.issue || '').slice(0, 40))}</div>${ticketRepairTypes(t).length ? `<div>${repairTypePills(t)}</div>` : ''}</div>`).join('')}</div>`; }).join('')}</div>`;
 }
 function bindKanban(reload) {
   $$('.kcard').forEach((c) => (c.ondragstart = (e) => e.dataTransfer.setData('text', c.dataset.id)));
@@ -283,7 +329,7 @@ async function pageNewTicket(el) {
     <div class="card"><h2>Pre-repair checklist</h2><div class="checks">${S.checklist.map((c, i) => `<label class="check"><input type="checkbox" name="chk_${i}"> ${esc(c)}</label>`).join('')}</div></div>
   </div><div class="grid">
     <div class="card"><h2>Job</h2>
-      ${field('Repair type', repairTypeSel())}
+      ${field('Repair types (tick all that apply)', repairTypeChecks())}
       ${field('Estimate', inp('estimate', '', 'type="number" step="0.01" min="0"'))}
       <div class="grid g2">${field('Deposit taken', inp('deposit', '', 'type="number" step="0.01" min="0" placeholder="0.00"'))}${field('Paid by', sel('deposit_method', PAY_METHODS, 'cash'))}</div>
       ${field('Due date', inp('due_date', localDate(new Date(), 1), 'type="date"'))}
@@ -302,7 +348,9 @@ async function pageNewTicket(el) {
     if (!p) { const f = $('#tf'); delete f.dataset.price; delete f.dataset.priceItem; delete f.dataset.priceDesc; return; }
     const f = $('#tf'); f.brand.value = p.brand; f.model.value = p.model; f.estimate.value = p.price; f.warranty_days.value = p.warranty_days;
     const rt = (S.repair_types || []).find((x) => x.toLowerCase() === p.repair.toLowerCase()) || (S.repair_types || []).find((x) => p.repair.toLowerCase().includes(x.toLowerCase().split(' ')[0]));
-    if (rt) f.repair_type.value = rt;
+    // Tick the quick-picked type without unticking any the shop already
+    // chose (e.g. battery ticked by hand, then screen from the price list).
+    if (rt) { const box = $$('[data-repair-type]', f).find((x) => x.value === rt); if (box) box.checked = true; }
     if (!f.issue.value) f.issue.value = p.repair; f.dataset.priceItem = p.item_id || ''; f.dataset.priceDesc = `${p.repair} – ${p.brand} ${p.model}`; f.dataset.price = p.price;
   };
   $('#tf').onsubmit = act(async (e) => {
@@ -312,7 +360,7 @@ async function pageNewTicket(el) {
     const items = e.target.dataset.price ? [{ description: e.target.dataset.priceDesc, unit_price: Number(e.target.dataset.price), kind: 'labor' }] : [];
     // If the price-list entry is linked to a part, reserve it; the repair price covers part + labor.
     if (e.target.dataset.priceItem) items[0] = { item_id: Number(e.target.dataset.priceItem), description: e.target.dataset.priceDesc, unit_price: Number(e.target.dataset.price) };
-    const t = await POST('/tickets', { customer_id: customer.id, device_type: f.device_type, brand: f.brand, model: f.model, serial: f.serial, passcode: f.passcode, priority: f.priority, issue: f.issue, estimate: f.estimate || 0, due_date: f.due_date, assigned_to: f.assigned_to ? Number(f.assigned_to) : null, warranty_days: f.warranty_days, pre_checklist, items, repair_type: f.repair_type, custom: readCustom(e.target), deposit: f.deposit ? { amount: f.deposit, method: f.deposit_method } : null });
+    const t = await POST('/tickets', { customer_id: customer.id, device_type: f.device_type, brand: f.brand, model: f.model, serial: f.serial, passcode: f.passcode, priority: f.priority, issue: f.issue, estimate: f.estimate || 0, due_date: f.due_date, assigned_to: f.assigned_to ? Number(f.assigned_to) : null, warranty_days: f.warranty_days, pre_checklist, items, repair_types: readRepairTypes(e.target), custom: readCustom(e.target), deposit: f.deposit ? { amount: f.deposit, method: f.deposit_method } : null });
     toast('Ticket ' + t.number + ' created');
     location.hash = '#/tickets/' + t.id;
   });
@@ -329,13 +377,14 @@ async function pageTicket(el, id) {
     <div class="card"><div class="row" style="justify-content:space-between;align-items:flex-start"><div>
       <h2>${esc([t.brand, t.model].join(' ').trim() || t.device_type)}</h2><div class="muted">${esc(t.device_type)} · IMEI/Serial <span class="mono">${esc(t.serial || '—')}</span>${t.passcode ? ` · Passcode <span class="mono">${esc(t.passcode)}</span>` : ''}</div>
       <p>${esc(t.issue)}</p>
-      ${t.repair_type ? `<span class="pill brand">${esc(t.repair_type)}</span> ` : ''}${Object.entries(t.custom || {}).map(([k, v]) => `<span class="pill">${esc(k)}: ${esc(v)}</span>`).join(' ')}</div><button class="btn sm" id="edit">Edit</button></div>
+      ${repairTypePills(t)}${ticketRepairTypes(t).length ? ' ' : ''}${Object.entries(t.custom || {}).map(([k, v]) => `<span class="pill">${esc(k)}: ${esc(v)}</span>`).join(' ')}</div><button class="btn sm" id="edit">Edit</button></div>
       <h3>Pre-repair check</h3><div>${chk(t.pre_checklist)}</div>
       <h3 style="margin-top:10px">Post-repair check</h3><div>${chk(t.post_checklist)} <button class="btn sm" id="post">Record</button></div>
     </div>
     <div class="card"><div class="row" style="justify-content:space-between"><h2>Parts & labor</h2><div class="row"><button class="btn sm" id="addpart">+ Part</button><button class="btn sm" id="addlabor">+ Labor</button></div></div>
       ${t.items.length ? `<table><tr><th>Description</th><th class="right">Qty</th><th class="right">Price</th><th>TTC</th><th></th></tr>${t.items.map((i) => `<tr><td>${esc(i.description)} <span class="pill">${esc(i.kind)}</span></td><td class="right">${i.qty}</td><td class="right">${t.invoice_id ? money(i.qty * i.unit_price) : `<input type="number" min="0" step="0.01" value="${i.unit_price}" data-p="${i.id}" style="width:96px;text-align:right" aria-label="Price">${i.qty > 1 ? ` <span class="muted small">× ${i.qty} = ${money(i.qty * i.unit_price)}</span>` : ''}`}</td><td>${t.invoice_id ? (i.tax_inclusive ? '<span class="muted small">TTC</span>' : '') : `<label title="Prix taxes incluses"><input type="checkbox" data-ttc="${i.id}" ${i.tax_inclusive ? 'checked' : ''}> TTC</label>`}</td><td class="right">${t.invoice_id ? '' : `<button class="btn sm danger" data-rm="${i.id}">✕</button>`}</td></tr>`).join('')}
-        <tr><td colspan="2"><b>Total</b></td><td class="right"><b>${money(t.items_total)}</b></td><td></td><td></td></tr></table>` : `<div class="muted">No parts or labor yet. Estimate: ${money(t.estimate)}</div>`}
+        <tr><td colspan="2"><b>Total</b></td><td class="right"><b>${money(t.items_total)}</b></td><td></td><td></td></tr></table>` : `<div class="muted">No parts or labor yet.</div>`}
+      <div class="row" style="margin-top:10px;justify-content:space-between"><span class="muted">Estimate</span>${t.invoice_id ? `<b>${money(t.estimate)}</b>` : `<input type="number" min="0" step="0.01" value="${t.estimate}" id="est" style="width:110px;text-align:right" aria-label="Estimate">`}</div>
     </div>
     <div class="card"><h2>Notes</h2><form id="nf"><textarea name="body" placeholder="Add a note…" required></textarea>
       <div class="row" style="margin-top:6px">${sel('type', [['internal', 'Internal (staff only)'], ['diagnostic', 'Diagnostic (customer can see)']], 'internal')}<button class="btn primary">Add note</button></div></form>
@@ -351,7 +400,7 @@ async function pageTicket(el, id) {
       <div class="small" style="margin-top:8px">${t.time.slice(0, 6).map((x) => `<div class="row" style="justify-content:space-between"><span>${esc(x.user_name)} · ${d(x.started_at)}</span><span>${x.stopped_at ? dur(x.minutes) : '<span class="pill ok">running</span>'}</span></div>`).join('')}</div>
       <button class="btn sm" id="tadd" style="margin-top:6px">+ Add time manually</button></div>
     <div class="card"><div class="row" style="justify-content:space-between"><h2>Deposits</h2><b>${money(t.deposits.reduce((a, x) => a + x.amount, 0))}</b></div>
-      ${t.deposits.length ? t.deposits.map((x) => `<div class="row small" style="justify-content:space-between"><span>${d(x.created_at)} · ${esc(x.method)}${x.reference ? ' · ' + esc(x.reference) : ''}</span><span>${money(x.amount)} ${x.invoice_id ? '<span class="pill ok">applied</span>' : isRole('manager') ? `<button class="btn sm danger" data-dep="${x.id}">✕</button>` : ''}</span></div>`).join('') : '<div class="muted small">No deposit taken.</div>'}
+      ${t.deposits.length ? t.deposits.map((x) => `<div class="row small" style="justify-content:space-between"><span>${d(x.created_at)} · ${esc(payLabel(x.method))}${x.reference ? ' · ' + esc(x.reference) : ''}</span><span>${money(x.amount)} ${x.invoice_id ? '<span class="pill ok">applied</span>' : isRole('manager') ? `<button class="btn sm danger" data-dep="${x.id}">✕</button>` : ''}</span></div>`).join('') : '<div class="muted small">No deposit taken.</div>'}
       ${t.invoice_id ? '' : '<button class="btn sm" id="dadd" style="margin-top:8px">+ Take deposit</button>'}
       <div class="small muted" style="margin-top:6px">Deposits are applied automatically when you create the invoice.</div></div>
     <div class="card"><h2>Customer</h2><a href="#/customers/${t.customer_id}"><b>${esc(t.customer_name)}</b></a><div class="muted">${esc(t.customer_phone)}<br>${esc(t.customer_email)}</div>
@@ -368,6 +417,7 @@ async function pageTicket(el, id) {
   $$('[data-rm]', el).forEach((b) => (b.onclick = act(async () => { await DEL(`/tickets/${t.id}/items/${b.dataset.rm}`); reload(); })));
   $$('[data-ttc]', el).forEach((x) => (x.onchange = act(async () => { await PUT(`/tickets/${t.id}/items/${x.dataset.ttc}`, { tax_inclusive: x.checked }); reload(); })));
   $$('[data-p]', el).forEach((x) => (x.onchange = act(async () => { await PUT(`/tickets/${t.id}/items/${x.dataset.p}`, { unit_price: Number(x.value) || 0 }); reload(); })));
+  if ($('#est')) $('#est').onchange = act(async (e) => { await PUT('/tickets/' + t.id, { estimate: Number(e.target.value) || 0 }); toast('Estimate saved'); reload(); });
   if ($('#inv')) $('#inv').onclick = act(async () => { const inv = await POST(`/tickets/${t.id}/invoice`); toast('Invoice ' + inv.number); location.hash = '#/invoices/' + inv.id; });
   $('#addpart').onclick = () => pickItem(async (item, qty, ttc, unitPrice) => { await POST(`/tickets/${t.id}/items`, { item_id: item.id, qty, tax_inclusive: ttc, unit_price: unitPrice }); reload(); });
   $('#addlabor').onclick = () => {
@@ -379,8 +429,8 @@ async function pageTicket(el, id) {
     $('#pf', m).onsubmit = act(async (e) => { const f = form(e.target); const post_checklist = {}; S.checklist.forEach((c, i) => (post_checklist[c] = f['c' + i])); await PUT('/tickets/' + t.id, { post_checklist }); closeModal(); reload(); });
   };
   $('#edit').onclick = () => {
-    const m = modal(`<h2>Edit device</h2><form id="ef"><div class="grid g2">${field('Brand', inp('brand', t.brand))}${field('Model', inp('model', t.model))}${field('IMEI / Serial', inp('serial', t.serial))}${field('Passcode', inp('passcode', t.passcode))}${field('Estimate', inp('estimate', t.estimate, 'type="number" step="0.01"'))}${field('Priority', sel('priority', ['low', 'normal', 'high', 'urgent'], t.priority))}${field('Repair type', repairTypeSel(t.repair_type))}${customInputs(t.custom)}</div>${field('Issue', `<textarea name="issue">${esc(t.issue)}</textarea>`)}<button class="btn primary">Save</button></form>`);
-    $('#ef', m).onsubmit = act(async (e) => { const f = form(e.target); await PUT('/tickets/' + t.id, { ...f, custom: { ...(t.custom || {}), ...readCustom(e.target) } }); closeModal(); reload(); });
+    const m = modal(`<h2>Edit device</h2><form id="ef"><div class="grid g2">${field('Brand', inp('brand', t.brand))}${field('Model', inp('model', t.model))}${field('IMEI / Serial', inp('serial', t.serial))}${field('Passcode', inp('passcode', t.passcode))}${field('Estimate', inp('estimate', t.estimate, 'type="number" step="0.01"'))}${field('Priority', sel('priority', ['low', 'normal', 'high', 'urgent'], t.priority))}${customInputs(t.custom)}</div>${field('Repair types (tick all that apply)', repairTypeChecks(ticketRepairTypes(t)))}${field('Issue', `<textarea name="issue">${esc(t.issue)}</textarea>`)}<button class="btn primary">Save</button></form>`);
+    $('#ef', m).onsubmit = act(async (e) => { const f = form(e.target); await PUT('/tickets/' + t.id, { ...f, repair_types: readRepairTypes(e.target), custom: { ...(t.custom || {}), ...readCustom(e.target) } }); closeModal(); reload(); });
   };
   if ($('#tstart')) $('#tstart').onclick = act(async () => { await POST(`/tickets/${t.id}/timer/start`); ME.running_timer = { ticket_id: t.id, number: t.number }; drawTimerBadge(); reload(); });
   if ($('#tstop')) $('#tstop').onclick = act(async () => { await POST(`/tickets/${t.id}/timer/stop`); ME.running_timer = null; drawTimerBadge(); reload(); });
@@ -450,17 +500,37 @@ async function pageCustomer(el, id) {
 // ------------------------------------------------------------------ inventory
 async function pageInventory(el) {
   el.innerHTML = pageTop('Inventory', `${isRole('manager') ? '<button class="btn" id="imp">Import CSV</button><button class="btn" id="count">Stock count</button><button class="btn" id="newdev">+ New device</button><button class="btn primary" id="new">+ New item</button>' : ''}`) + `
-    <div class="card"><div class="row"><input class="grow" id="q" placeholder="Search name, SKU, barcode (scanners work here)…" autofocus>${sel('kind', [['', 'All types'], ['part', 'Parts'], ['product', 'Products'], ['device', 'Devices'], ['service', 'Services']], '')}<label class="check"><input type="checkbox" id="low"> Low stock only</label></div><div id="res" style="margin-top:10px"></div></div>`;
+    <div class="card"><div class="row"><input class="grow" id="q" placeholder="Search name, SKU, barcode (scanners work here)…" autofocus>${sel('kind', [['', 'All types'], ['part', 'Parts'], ['product', 'Products'], ['device', 'Devices'], ['service', 'Services']], '')}${sel('category', [['', 'All categories']], '')}${sel('supplier', [['', 'All suppliers']], '')}<label class="check"><input type="checkbox" id="low"> Low stock only</label></div><div id="res" style="margin-top:10px"></div></div>`;
+  // Categories and suppliers come from the items themselves (free-text
+  // fields, like the till): the distinct non-empty values, sorted. The
+  // list is fetched once so the dropdowns do not shrink when a filter is
+  // applied. The supplier filter pairs with "Low stock only" so the shop
+  // can list one supplier's low stock and place that order.
+  const invValues = (list, key) => [...new Set(list.map((x) => (x[key] || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  const catSel = $('[name=category]', el);
+  const supSel = $('[name=supplier]', el);
+  const all = await GET('/items?limit=5000');
+  catSel.innerHTML = [['', 'All categories'], ...invValues(all, 'category').map((c) => [c, c])].map(([v, l]) => `<option value="${esc(v)}"${v === '' ? ' selected' : ''}>${esc(l)}</option>`).join('');
+  supSel.innerHTML = [['', 'All suppliers'], ...invValues(all, 'supplier').map((s) => [s, s])].map(([v, l]) => `<option value="${esc(v)}"${v === '' ? ' selected' : ''}>${esc(l)}</option>`).join('');
   const load = async () => {
-    const qs = new URLSearchParams({ q: $('#q').value, kind: $('[name=kind]', el).value, low: $('#low').checked ? '1' : '' });
+    const qs = new URLSearchParams({ q: $('#q').value, kind: $('[name=kind]', el).value, category: catSel.value, supplier: supSel.value, low: $('#low').checked ? '1' : '' });
     const rows = await GET('/items?' + qs);
+    // Rows arrive grouped by category (server order): a header row opens
+    // each group, and items with no category file under "Sans catégorie".
+    let lastCat = null;
+    const body = rows.map((i) => {
+      const cat = (i.category || '').trim();
+      const head = cat === lastCat ? '' : `<tr class="group"><td colspan="6">${esc(cat || 'Sans catégorie')}</td></tr>`;
+      lastCat = cat;
+      return head + `<tr class="click" data-href="#/inventory/${i.id}"><td>${esc(i.name)}<div class="small muted mono">${esc(i.sku)}</div></td><td>${esc(i.category)}</td><td>${esc(i.supplier)}</td><td class="right">${money(i.cost)}</td><td class="right">${money(i.price)}</td>
+      <td class="right">${i.kind === 'service' ? '—' : `<span class="pill ${i.kind !== 'device' && !i.no_low_stock_alert && i.stock <= i.min_stock ? 'bad' : 'ok'}">${i.stock}</span>`}</td></tr>`;
+    }).join('');
     $('#res').innerHTML = rows.length ? `<div class="table-wrap"><table><tr><th>Item</th><th>Category</th><th>Supplier</th><th class="right">Cost</th><th class="right">Price</th><th class="right">Stock</th></tr>
-      ${rows.map((i) => `<tr class="click" data-href="#/inventory/${i.id}"><td>${esc(i.name)}<div class="small muted mono">${esc(i.sku)}</div></td><td>${esc(i.category)}</td><td>${esc(i.supplier)}</td><td class="right">${money(i.cost)}</td><td class="right">${money(i.price)}</td>
-      <td class="right">${i.kind === 'service' ? '—' : `<span class="pill ${i.stock <= i.min_stock ? 'bad' : 'ok'}">${i.stock}</span>`}</td></tr>`).join('')}</table></div>` : '<div class="empty">No items.</div>';
+      ${body}</table></div>` : '<div class="empty">No items.</div>';
     bindRows(el);
   };
   let t; $('#q').oninput = () => { clearTimeout(t); t = setTimeout(load, 150); };
-  $('[name=kind]', el).onchange = load; $('#low').onchange = load;
+  $('[name=kind]', el).onchange = load; catSel.onchange = load; supSel.onchange = load; $('#low').onchange = load;
   if ($('#new')) {
     $('#new').onclick = () => editItem(null, (i) => (location.hash = '#/inventory/' + i.id));
     $('#newdev').onclick = () => newDevice((i) => (location.hash = '#/inventory/' + i.id));
@@ -483,7 +553,8 @@ async function editItem(i, done) {
     ${field('Name', inp('name', i?.name, 'required autofocus'))}${field('Type', sel('kind', [['part', 'Part'], ['product', 'Retail product'], ['device', 'Device (unique, serialized)'], ['service', 'Service / labor']], i?.kind || 'part'))}
     ${field('SKU (blank = auto)', inp('sku', i?.sku))}${field('Barcode', inp('barcode', i?.barcode))}
     ${field('Category', inp('category', i?.category, 'list="itemcats"'))}${field('Subcategory', inp('subcategory', i?.subcategory, 'list="itemsubcats"'))}${field('Model', inp('model', i?.model, 'list="itemmodels"'))}${field('Supplier', inp('supplier', i?.supplier ?? (S.p4c_enabled ? 'Parts4Cells' : ''), 'list="sup"'))}
-    ${field('Supplier SKU', inp('supplier_sku', i?.supplier_sku))}${field('Low-stock level', inp('min_stock', i?.min_stock ?? 2, 'type="number" step="1"'))}
+    ${field('Supplier SKU', inp('supplier_sku', i?.supplier_sku))}${field('Low-stock level', inp('min_stock', i?.min_stock ?? 2, 'type="number" step="1"' + (i?.no_low_stock_alert ? ' disabled' : '')))}
+    <div class="field"><label>&nbsp;</label><label class="check"><input type="checkbox" name="no_low_stock_alert" ${i?.no_low_stock_alert ? 'checked' : ''}> Don't alert when low on stock</label></div><div class="field"><label>&nbsp;</label><div class="small muted">For products you won't reorder: no low-stock alert, whatever the stock.</div></div>
     ${field('Cost', inp('cost', i?.cost ?? '', 'type="number" step="0.01"'))}${field('Price', inp('price', i?.price ?? '', 'type="number" step="0.01"'))}
     ${i ? '' : field('Opening stock', inp('stock', 0, 'type="number"'))}<div class="field"><label>&nbsp;</label><label class="check"><input type="checkbox" name="taxable" ${i?.taxable === 0 ? '' : 'checked'}> Taxable</label></div>
     <div id="devfields" style="grid-column:1/-1;${(i?.kind || 'part') === 'device' ? '' : 'display:none'}"><div class="grid g2">
@@ -503,6 +574,11 @@ async function editItem(i, done) {
   // Device fields only apply to unique, serialized devices.
   const kindSel = $('[name=kind]', m);
   kindSel.onchange = () => { $('#devfields', m).style.display = kindSel.value === 'device' ? '' : 'none'; };
+  // "Don't alert when low" makes the low-stock level meaningless: grey
+  // it out while checked (its value is still saved, so unchecking
+  // later restores the level that was there).
+  const noAlert = $('[name=no_low_stock_alert]', m);
+  noAlert.onchange = () => { $('[name=min_stock]', m).disabled = noAlert.checked; };
   $('#itf', m).onsubmit = act(async (e) => { const f = form(e.target); const r = i ? await PUT('/items/' + i.id, f) : await POST('/items', f); closeModal(); done(r); });
 }
 // One unique device (phone, laptop): brand, model, serial, battery,
@@ -576,7 +652,7 @@ function showOrderResult(m, r) {
     `<button class="btn" data-action="close-modal">Close</button>`;
 }
 const importItems = (reload) => () => {
-  const m = modal(`<h2>Import items</h2><p class="small muted">A supplier order PDF (MobileSentrix order or MK Mobile invoice) adds the ordered quantities to the stock of the products already in the inventory. A generic CSV creates new items — columns (header row required): name, sku, category, subcategory, model, kind, cost, price, stock, min_stock, supplier, supplier_sku, barcode. A supplier order CSV works too.</p><input type="file" id="file" accept=".csv,text/csv,.pdf,application/pdf"><div id="prev" class="small muted" style="margin:8px 0"></div><div id="result"></div><button class="btn primary" id="go" disabled>Import</button>`);
+  const m = modal(`<h2>Import items</h2><p class="small muted">A supplier order PDF (MobileSentrix order or MK Mobile invoice) adds the ordered quantities to the stock of the products already in the inventory. A generic CSV creates new items — columns (header row required): name, sku, category, subcategory, model, kind, cost, price, stock, min_stock, no_low_stock_alert, supplier, supplier_sku, barcode. A supplier order CSV works too.</p><input type="file" id="file" accept=".csv,text/csv,.pdf,application/pdf"><div id="prev" class="small muted" style="margin:8px 0"></div><div id="result"></div><button class="btn primary" id="go" disabled>Import</button>`);
   let mode = 'generic'; let items = []; let order = null;
   $('#file', m).onchange = async (e) => {
     const file = e.target.files[0]; if (!file) return;
@@ -641,16 +717,43 @@ async function stockCount() {
     closeModal(); toast(`${counts.length} items adjusted`); route();
   });
 }
+// "Find on supplier": search links to the shop's own suppliers, next to
+// the Parts4Cells button on the item page. A supplier SKU only means
+// something at the supplier it came from, so choosing another supplier
+// searches by item name instead. URL formats verified 2026-12-12
+// (MobileSentrix and Wplus by live search, MK Mobile is WooCommerce).
+const SUPPLIER_SEARCH = [
+  { name: 'MobileSentrix', url: (q) => `https://www.mobilesentrix.ca/catalogsearch/result/?q=${encodeURIComponent(q)}` },
+  { name: 'MK Mobile', url: (q) => `https://mkmobile.ca/?s=${encodeURIComponent(q)}&post_type=product` },
+  { name: 'Wplus', url: (q) => {
+    const f = { listBy: 'SEARCH', value: q, baseCategory: '5dbf78b6e9c1880007588d4f', categories: [], attributes: [], phoneBrands: [], products: [], page: 1, sortBy: 'Default', searchTerms: q.split(/\s+/).filter(Boolean), onlyNew: false, onlySale: false, productTags: [] };
+    return `https://wplus.ca/products/search/?s=${encodeURIComponent(q).replace(/%20/g, '+')}&activeFilters=${encodeURIComponent(encodeURIComponent(JSON.stringify(f)))}`;
+  } },
+];
+const supplierKey = (s) => (s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+function supplierSearchUrl(item, supplier) {
+  const own = supplierKey(item.supplier) === supplierKey(supplier.name);
+  return supplier.url(own && item.supplier_sku ? item.supplier_sku : item.name);
+}
 async function pageItem(el, id) {
   const i = await GET('/items/' + id);
   const p4c = S.p4c_enabled && i.kind !== 'service' ? (S.p4c_search_url || '').replace('{query}', encodeURIComponent(i.supplier_sku || i.name)) : '';
-  el.innerHTML = pageTop(esc(i.name), `${p4c ? `<a class="btn" target="_blank" rel="noopener" href="${esc(p4c)}">Find on Parts4Cells ↗</a>` : ''}${isRole('manager') ? `<button class="btn" id="adj">Adjust stock</button><button class="btn" id="ser">Add serials</button><button class="btn" id="edit">Edit</button><button class="btn danger" id="del">Archive</button>` : ''}`) + `
-  <div class="grid g4"><div class="card stat"><div class="n">${i.kind === 'service' ? '—' : i.stock}</div><div class="l">In stock (alert at ${i.min_stock})</div></div>
+  el.innerHTML = pageTop(esc(i.name), `${p4c ? `<a class="btn" target="_blank" rel="noopener" href="${esc(p4c)}">Find on Parts4Cells ↗</a>` : ''}${i.kind !== 'service' ? `<span class="supfind"><button class="btn" id="supfind">Find on supplier ▾</button><span class="supmenu" id="supmenu" hidden>${SUPPLIER_SEARCH.map((s) => `<a target="_blank" rel="noopener" href="${esc(supplierSearchUrl(i, s))}">${esc(s.name)} ↗</a>`).join('')}</span></span>` : ''}${i.kind === 'device' ? `<button class="btn" id="dlabel">Print label</button>` : ''}${isRole('manager') ? `<button class="btn" id="adj">Adjust stock</button><button class="btn" id="ser">Add serials</button><button class="btn" id="edit">Edit</button><button class="btn danger" id="del">Archive</button>` : ''}`) + `
+  <div class="grid g4"><div class="card stat"><div class="n">${i.kind === 'service' ? '—' : i.stock}</div><div class="l">In stock${i.kind === 'device' || i.kind === 'service' ? '' : i.no_low_stock_alert ? ' (no low-stock alert)' : ` (alert at ${i.min_stock})`}</div></div>
     <div class="card stat"><div class="n">${money(i.price)}</div><div class="l">Price</div></div><div class="card stat"><div class="n">${money(i.cost)}</div><div class="l">Cost</div></div>
     <div class="card stat"><div class="n">${i.price ? Math.round(((i.price - i.cost) / i.price) * 100) : 0}%</div><div class="l">Margin</div></div></div>
   <div class="grid g2" style="margin-top:14px"><div class="card"><h2>Stock history</h2>${i.moves.length ? `<table>${i.moves.map((m) => `<tr><td>${dt(m.created_at)}</td><td>${esc(m.reason)} <span class="muted mono">${esc(m.ref)}</span></td><td class="right"><b>${m.qty > 0 ? '+' : ''}${esc(m.qty)}</b></td></tr>`).join('')}</table>` : '<div class="muted">No movements.</div>'}</div>
   <div class="card"><h2>Details</h2><table><tr><td class="muted">SKU</td><td class="mono">${esc(i.sku)}</td></tr><tr><td class="muted">Barcode</td><td class="mono">${esc(i.barcode)}</td></tr><tr><td class="muted">Category</td><td>${esc(i.category)}</td></tr><tr><td class="muted">Subcategory</td><td>${esc(i.subcategory)}</td></tr><tr><td class="muted">Model</td><td>${esc(i.model)}</td></tr>${i.kind === 'device' ? `<tr><td class="muted">Brand</td><td>${esc(i.brand || '')}</td></tr><tr><td class="muted">Battery</td><td>${i.battery_pct === null || i.battery_pct === undefined ? '—' : esc(i.battery_pct) + '%'}</td></tr><tr><td class="muted">Grade</td><td>${esc(i.grade || '—')}</td></tr><tr><td class="muted">Color</td><td>${esc(i.color || '—')}</td></tr><tr><td class="muted">Storage</td><td>${esc(i.storage || '—')}</td></tr>` : ''}<tr><td class="muted">Supplier</td><td>${esc(i.supplier)} <span class="mono">${esc(i.supplier_sku)}</span></td></tr><tr><td class="muted">Taxable</td><td>${i.taxable ? 'Yes' : 'No'}</td></tr></table>
     ${i.serials.length ? `<h3 style="margin-top:12px">Serials / IMEIs</h3>${i.serials.map((s) => `<span class="pill mono${s.status === 'sold' ? ' bad' : ''}">${esc(s.serial)}${s.status === 'sold' ? ' · sold' : ''}</span>`).join(' ')}` : ''}</div></div>`;
+  if ($('#dlabel')) $('#dlabel').onclick = () => printHTML(deviceLabel(i), 'devlabel-print');
+  if ($('#supfind')) {
+    const menu = $('#supmenu');
+    const close = () => { menu.hidden = true; document.removeEventListener('click', close); };
+    $('#supfind').onclick = (e) => {
+      e.stopPropagation();
+      if (menu.hidden) { menu.hidden = false; document.addEventListener('click', close); } else close();
+    };
+  }
   if (!$('#edit')) return;
   $('#edit').onclick = () => editItem(i, () => pageItem(el, id));
   $('#del').onclick = act(async () => { if (!confirm('Archive this item?')) return; await DEL('/items/' + id); location.hash = '#/inventory'; });
@@ -704,7 +807,13 @@ async function pagePOS(el) {
   // matches "All" at that level.
   const filterPosItems = (list, query, category, subcategory, model) => {
     const q = (query || '').toLowerCase();
-    return list.filter((i) => (!category || (i.category || '').trim() === category) && (!subcategory || (i.subcategory || '').trim() === subcategory) && (!model || (i.model || '').trim() === model) && (!q || `${i.name} ${i.sku} ${i.barcode} ${i.category} ${(i.serials || []).join(' ')}`.toLowerCase().includes(q)));
+    // A sold device never shows on the till: one unit, one serial — once
+    // it is sold (stock 0) there is nothing left to sell, so it is hidden
+    // here instead of shown as a disabled "Sold" tile. The Inventory page
+    // still lists it, and other out-of-stock items still show (their
+    // stock can be replenished). Scanning a sold IMEI still reaches add(),
+    // which refuses it with a toast.
+    return list.filter((i) => !(i.kind === 'device' && i.stock <= 0) && (!category || (i.category || '').trim() === category) && (!subcategory || (i.subcategory || '').trim() === subcategory) && (!model || (i.model || '').trim() === model) && (!q || `${i.name} ${i.sku} ${i.barcode} ${i.category} ${(i.serials || []).join(' ')}`.toLowerCase().includes(q)));
   };
   let activeCategory = '';
   let activeSubcategory = '';
@@ -715,12 +824,9 @@ async function pagePOS(el) {
     <div class="card"><h2>Sale</h2><div id="cust"></div><div class="hr"></div><div id="cart"></div></div></div>`;
   const tiles = () => {
     const list = filterPosItems(items, $('#q').value, activeCategory, activeSubcategory, activeModel).slice(0, 60);
-    // A sold device stays visible but cannot be tapped again: one unit,
-    // one serial — the server enforces the same when the sale is saved.
-    $('#tiles').innerHTML = list.map((i) => {
-      const sold = i.kind === 'device' && i.stock <= 0;
-      return `<button class="tile" data-id="${i.id}"${sold ? ' disabled' : ''}><b>${esc(i.name)}</b><span class="muted small">${sold ? 'Sold' : `${money(i.price)}${i.kind !== 'service' ? ` · ${i.stock} left` : ''}`}</span></button>`;
-    }).join('') || '<div class="muted">No match</div>';
+    // Sold devices never reach the tiles (filterPosItems hides them);
+    // add() and the server still refuse one that is scanned in.
+    $('#tiles').innerHTML = list.map((i) => `<button class="tile" data-id="${i.id}"><b>${esc(i.name)}</b><span class="muted small">${money(i.price)}${i.kind !== 'service' ? ` · ${i.stock} left` : ''}</span></button>`).join('') || '<div class="muted">No match</div>';
     $$('.tile', el).forEach((b) => (b.onclick = () => add(items.find((i) => i.id == b.dataset.id))));
   };
   const add = (i) => {
@@ -749,7 +855,7 @@ async function pagePOS(el) {
       const sub = gross;
       const taxes = taxesOn(taxBaseGross);
       const tax = r2(taxes.reduce((a, t) => a + t.amount, 0));
-      return { sub, taxes, tax, total: r2(sub + tax), anyIncl: false };
+      return { sub, taxes, tax, total: r2(sub + tax) };
     }
     // At least one line is taxes incluses: each inclusive line extracts its
     // own pre-tax base (price ÷ (1 + sum of active rates)); exclusive lines
@@ -771,12 +877,12 @@ async function pagePOS(el) {
     const taxes = taxesOn(r2(taxableBase));
     const tax = r2(taxes.reduce((a, t) => a + t.amount, 0));
     const exclTax = r2(taxList().reduce((a, t) => a + r2(exclusiveBase * (t.rate / 100)), 0));
-    return { sub, taxes, tax, total: r2(netSum + exclTax), anyIncl: true };
+    return { sub, taxes, tax, total: r2(netSum + exclTax) };
   };
   const drawTotals = () => {
     const t = totals();
     const box = $('#tot'); if (!box) return;
-    box.innerHTML = `<tr><td>Subtotal</td><td class="right">${money(t.sub)}</td></tr>${t.anyIncl ? '<tr><td colspan="2" class="muted small">Prix taxes incluses</td></tr>' : ''}${t.taxes.map((x) => `<tr><td>${esc(x.name)} (${esc(x.rate)}%)</td><td class="right">${money(x.amount)}</td></tr>`).join('')}<tr class="grand"><td>Total</td><td class="right">${money(t.total)}</td></tr>`;
+    box.innerHTML = `<tr><td>Subtotal</td><td class="right">${money(t.sub)}</td></tr>${t.taxes.map((x) => `<tr><td>${esc(x.name)} (${esc(x.rate)}%)</td><td class="right">${money(x.amount)}</td></tr>`).join('')}<tr class="grand"><td>Total</td><td class="right">${money(t.total)}</td></tr>`;
   };
   // Inputs update the cart and totals on every keystroke without rebuilding the buttons,
   // so a click on Cash/Card right after typing is never lost.
@@ -788,7 +894,7 @@ async function pagePOS(el) {
     // a lower price, edit the price on the line.
     $('#cart').innerHTML = cart.length ? `${cart.map((l, i) => `<div class="cart-line"><div class="row"><input type="text" class="grow" value="${esc(l.description)}" data-d="${i}" aria-label="Description"><button class="btn sm danger" data-x="${i}" aria-label="Remove">✕</button></div><div class="row" style="margin-top:6px"><label class="fld"><span>Prix</span><input type="number" min="0" step="0.01" value="${esc(l.unit_price)}" data-p="${i}" aria-label="Price"></label><label class="fld"><span>Qty</span><input type="number" min="1" step="1" value="${esc(l.qty)}" data-q="${i}" aria-label="Quantity"${l.kind === 'device' ? ' disabled' : ''}></label><label class="txin" title="Prix taxes incluses"><input type="checkbox" data-t="${i}" ${l.tax_inclusive ? 'checked' : ''}> Tx in</label></div></div>`).join('')}
       <table class="totals" id="tot" style="margin-top:8px"></table>
-      <div class="row" style="margin-top:10px">${['cash', 'card', 'transfer'].map((mth) => `<button class="btn primary" data-pay="${mth}">${mth[0].toUpperCase() + mth.slice(1)}</button>`).join('')}<button class="btn" data-pay="">Save unpaid</button><button class="btn danger" id="clear">Clear</button></div>`
+      <div class="row" style="margin-top:10px">${[['cash', 'Cash'], ['debit', 'Debit'], ['credit', 'Credit']].map(([mth, lbl]) => `<button class="btn primary" data-pay="${mth}">${lbl}</button>`).join('')}<button class="btn primary" id="split">Split</button><button class="btn" data-pay="">Save unpaid</button><button class="btn danger" id="clear">Clear</button></div>`
       : '<div class="muted">Cart is empty. Tap a product or scan a barcode.</div>';
     drawTotals();
     $$('[data-q]', el).forEach((x) => (x.oninput = () => { const line = cart[x.dataset.q]; line.qty = line.kind === 'device' ? 1 : Math.max(0, Number(x.value) || 0); drawTotals(); }));
@@ -806,13 +912,35 @@ async function pagePOS(el) {
       const method = b.dataset.pay; let reference = '';
       const total = totals().total;
       if (method === 'cash') { const given = prompt(`Total ${money(total)} — cash received?`, total.toFixed(2)); if (given === null) return; if (Number(given) < total) throw new Error('Cash received is less than the total — use "Save unpaid" and take a partial payment on the invoice.'); const ch = Number(given) - total; if (ch > 0.004) alert(`Change due: ${money(ch)}`); }
-      if (method === 'card') { const ref = prompt('Card reference / last 4 (optional)'); if (ref === null) return; reference = ref; }
+      if (method === 'credit') { const ref = prompt('Card reference / last 4 (optional)'); if (ref === null) return; reference = ref; }
       // No discount is sent with the sale: the till has no discount box
       // (createInvoice defaults discount to 0), so a lower price is given
       // by editing the price on the line instead.
       const inv = await POST('/invoices', { customer_id: customer?.id || null, lines, payments: method ? [{ method, reference }] : [] });
       toast('Sale ' + inv.number + ' saved'); location.hash = '#/invoices/' + inv.id;
     })));
+    // Split payment: one sale paid in up to three methods (Cash + Debit +
+    // Credit). The amounts must add up to the total before Confirm unlocks;
+    // the sale is then created already paid, with one payment per method.
+    if ($('#split', el)) $('#split', el).onclick = () => {
+      const total = totals().total;
+      const m = modal(`<h2>Split payment</h2><p class="small muted">Total ${money(total)} — split it across Cash, Debit and Credit. The amounts must add up to the total.</p><form id="sf"><div class="grid g3">${field('Cash', inp('cash', '', 'type="number" min="0" step="0.01" placeholder="0.00"'))}${field('Debit', inp('debit', '', 'type="number" min="0" step="0.01" placeholder="0.00"'))}${field('Credit', inp('credit', '', 'type="number" min="0" step="0.01" placeholder="0.00"'))}</div><p class="small" id="srem">Remaining: ${money(total)}</p><button class="btn primary" id="sgo" disabled>Confirm split payment</button></form>`);
+      const upd = () => {
+        const vals = ['cash', 'debit', 'credit'].map((k) => Math.max(0, Number($(`#sf [name="${k}"]`, m).value) || 0));
+        const rem = splitRemaining(total, vals[0], vals[1], vals[2]);
+        $('#srem', m).textContent = `Remaining: ${money(Math.abs(rem) < 0.005 ? 0 : rem)}`;
+        $('#sgo', m).disabled = Math.abs(rem) >= 0.005;
+      };
+      $$('#sf input', m).forEach((x) => (x.oninput = upd));
+      $('#sf', m).onsubmit = act(async () => {
+        const lines = cart.filter((l) => l.qty > 0);
+        if (!lines.length) throw new Error('Cart is empty');
+        const payments = ['cash', 'debit', 'credit'].map((k) => ({ method: k, amount: Math.max(0, Number($(`#sf [name="${k}"]`, m).value) || 0) })).filter((p) => p.amount > 0);
+        if (!payments.length) throw new Error('Enter at least one payment');
+        const inv = await POST('/invoices', { customer_id: customer?.id || null, lines, payments });
+        closeModal(); toast('Sale ' + inv.number + ' saved'); location.hash = '#/invoices/' + inv.id;
+      });
+    };
   };
   const showCust = (c) => { customer = c; $('#cust').innerHTML = c ? `<div class="row" style="justify-content:space-between"><span><b>${esc(c.first_name)} ${esc(c.last_name)}</b> <span class="muted">${esc(c.phone)}</span></span><button class="btn sm" id="rmc">✕</button></div>` : '<button class="btn sm" id="addc">+ Attach customer</button>';
     if ($('#rmc')) $('#rmc').onclick = () => showCust(null);
@@ -863,6 +991,26 @@ async function pageInvoices(el) {
 // 80 mm thermal receipt: the same invoice data as the A4 print, but stacked
 // in narrow rows so it fits a receipt printer. No wide table: each line shows
 // the description, then "qty × price" and the amount on the next row.
+// Printed prices: a tax-inclusive line was entered with taxes included, so
+// on paper it shows at its before-tax price — price ÷ (1 + sum of the
+// invoice's own tax rates), the same extraction the server uses for the
+// subtotal. Stored prices and all totals stay exactly as they are; only
+// the printed price changes, and the "(TTC)" mark goes with it. A
+// non-taxable inclusive line keeps its price, like the server's totals.
+// The rates come from the invoice itself (the rates at invoicing time);
+// legacy invoices with no usable rate fall back to the current settings.
+const printRateSum = (i) => {
+  const fromInvoice = (i.taxes || []).reduce((a, x) => a + (Number(x.rate) || 0) / 100, 0);
+  if (fromInvoice > 0) return fromInvoice;
+  const fromSettings = [S.tax1_rate, S.tax2_rate].reduce((a, r) => a + (Number(r) || 0) / 100, 0);
+  if (fromSettings > 0) return fromSettings;
+  return (Number(S.tax_rate) || 0) / 100;
+};
+const printUnitPrice = (i, l) => {
+  if (!l.taxable || !(i.tax_inclusive || l.tax_inclusive)) return l.unit_price;
+  const rs = printRateSum(i);
+  return rs > 0 ? Math.round((l.unit_price / (1 + rs)) * 100) / 100 : l.unit_price;
+};
 function receipt80(i) {
   const row = (k, v) => `<div class="r80-row"><span>${esc(k)}</span><span>${esc(v)}</span></div>`;
   const taxes = i.taxes && i.taxes.length ? i.taxes : [{ name: 'Tax', rate: null, amount: i.tax }];
@@ -874,17 +1022,16 @@ function receipt80(i) {
     ${i.customer_phone || i.customer_email ? `<div>${esc(i.customer_phone || '')} ${esc(i.customer_email || '')}</div>` : ''}
     ${i.ticket_number ? `<div>Ticket de réparation : ${esc(i.ticket_number)} · Garantie de ${esc(i.warranty_days)} jours</div>` : ''}
     <div class="r80-sep"></div>
-    ${i.lines.map((l) => `<div class="r80-line"><div>${esc(l.description)}${l.tax_inclusive ? ' (TTC)' : ''}</div><div class="r80-row"><span>${l.qty} × ${money(l.unit_price)}</span><span>${money(l.qty * l.unit_price)}</span></div></div>`).join('')}
+    ${i.lines.map((l) => { const p = printUnitPrice(i, l); return `<div class="r80-line"><div>${esc(l.description)}</div><div class="r80-row"><span>${l.qty} × ${money(p)}</span><span>${money(l.qty * p)}</span></div></div>`; }).join('')}
     <div class="r80-sep"></div>
     ${row('Sous-total', money(i.subtotal))}
-    ${(i.tax_inclusive || (i.lines || []).some((l) => l.tax_inclusive)) ? '<div class="r80-note">Prix taxes incluses</div>' : ''}
     ${i.discount ? row('Rabais', '−' + money(i.discount)) : ''}
     ${taxes.map((x) => row(`${x.name}${x.rate != null ? ` (${x.rate}%)` : ''}`, money(x.amount))).join('')}
     <div class="r80-row r80-grand"><span>Total</span><span>${money(i.total)}</span></div>
     ${row('Payé', money(i.paid))}
     <div class="r80-row"><span><b>Solde</b></span><span><b>${money(i.balance)}</b></span></div>
     ${i.overpaid ? `<div class="r80-note">Le dépôt a dépassé le total de ${money(i.overpaid)} — ajouté au crédit en boutique du client.</div>` : ''}
-    ${i.payments.length ? `<div class="r80-sep"></div><div>Paiements : ${i.payments.map((p) => `${esc(p.method)} ${money(p.amount)} (${dt(p.created_at)})`).join('; ')}</div>` : ''}
+    ${i.payments.length ? `<div class="r80-sep"></div><div>Paiements : ${i.payments.map((p) => `${esc(payLabel(p.method))} ${money(p.amount)} (${dt(p.created_at)})`).join('; ')}</div>` : ''}
     <div class="r80-sep"></div>
     <div class="r80-terms">${esc(S.terms)}</div>
   </div>`;
@@ -933,16 +1080,39 @@ async function pageInvoice(el, id) {
   const i = await GET('/invoices/' + id);
   const doc = () => `<div class="doc">${docHead(i.status === 'paid' ? 'Reçu' : 'Facture', i.number, i.created_at, true)}
     <p><b>Facturer à :</b> ${esc(i.customer_name || 'Client de passage')}<br>${esc(i.customer_phone || '')} ${esc(i.customer_email || '')}${i.ticket_number ? `<br><b>Ticket de réparation :</b> ${esc(i.ticket_number)} · Garantie de ${esc(i.warranty_days)} jours` : ''}</p>
-    <table><tr><th>Description</th><th style="text-align:right">Qté</th><th style="text-align:right">Prix</th><th style="text-align:right">Montant</th></tr>${i.lines.map((l) => `<tr><td>${esc(l.description)}${l.tax_inclusive ? ' (TTC)' : ''}</td><td style="text-align:right">${l.qty}</td><td style="text-align:right">${money(l.unit_price)}</td><td style="text-align:right">${money(l.qty * l.unit_price)}</td></tr>`).join('')}</table>
-    <table class="totals" style="width:280px;margin-left:auto;margin-top:8px"><tr><td>Sous-total</td><td class="right">${money(i.subtotal)}</td></tr>${(i.tax_inclusive || (i.lines || []).some((l) => l.tax_inclusive)) ? '<tr><td colspan="2" class="small">Prix taxes incluses</td></tr>' : ''}${i.discount ? `<tr><td>Rabais</td><td class="right">−${money(i.discount)}</td></tr>` : ''}${(i.taxes && i.taxes.length ? i.taxes : [{ name: 'Tax', rate: null, amount: i.tax }]).map((x) => `<tr><td>${esc(x.name)}${x.rate != null ? ` (${esc(x.rate)}%)` : ''}</td><td class="right">${money(x.amount)}</td></tr>`).join('')}<tr class="grand"><td>Total</td><td class="right">${money(i.total)}</td></tr><tr><td>Payé</td><td class="right">${money(i.paid)}</td></tr><tr><td><b>Solde</b></td><td class="right"><b>${money(i.balance)}</b></td></tr>${i.overpaid ? `<tr><td colspan="2" class="small">Le dépôt a dépassé le total de ${money(i.overpaid)} — ajouté au crédit en boutique du client.</td></tr>` : ''}</table>
-    ${i.payments.length ? `<p class="small">Paiements : ${i.payments.map((p) => `${esc(p.method)} ${money(p.amount)} (${dt(p.created_at)})`).join('; ')}</p>` : ''}<p class="small">${esc(S.terms)}</p></div>`;
+    <table><tr><th>Description</th><th style="text-align:right">Qté</th><th style="text-align:right">Prix</th><th style="text-align:right">Montant</th></tr>${i.lines.map((l) => { const p = printUnitPrice(i, l); return `<tr><td>${esc(l.description)}</td><td style="text-align:right">${l.qty}</td><td style="text-align:right">${money(p)}</td><td style="text-align:right">${money(l.qty * p)}</td></tr>`; }).join('')}</table>
+    <table class="totals" style="width:280px;margin-left:auto;margin-top:8px"><tr><td>Sous-total</td><td class="right">${money(i.subtotal)}</td></tr>${i.discount ? `<tr><td>Rabais</td><td class="right">−${money(i.discount)}</td></tr>` : ''}${(i.taxes && i.taxes.length ? i.taxes : [{ name: 'Tax', rate: null, amount: i.tax }]).map((x) => `<tr><td>${esc(x.name)}${x.rate != null ? ` (${esc(x.rate)}%)` : ''}</td><td class="right">${money(x.amount)}</td></tr>`).join('')}<tr class="grand"><td>Total</td><td class="right">${money(i.total)}</td></tr><tr><td>Payé</td><td class="right">${money(i.paid)}</td></tr><tr><td><b>Solde</b></td><td class="right"><b>${money(i.balance)}</b></td></tr>${i.overpaid ? `<tr><td colspan="2" class="small">Le dépôt a dépassé le total de ${money(i.overpaid)} — ajouté au crédit en boutique du client.</td></tr>` : ''}</table>
+    ${i.payments.length ? `<p class="small">Paiements : ${i.payments.map((p) => `${esc(payLabel(p.method))} ${money(p.amount)} (${dt(p.created_at)})`).join('; ')}</p>` : ''}<p class="small">${esc(S.terms)}</p></div>`;
   el.innerHTML = pageTop(`Invoice <span class="mono">${esc(i.number)}</span> ${statusPill(i.status)}`, `<button class="btn" id="printdoc">Print</button><button class="btn" id="print80">Print 80mm receipt</button>${i.balance > 0 && i.status !== 'void' ? '<button class="btn primary" id="pay">Take payment</button>' : ''}${isRole('manager') && i.status !== 'void' ? '<button class="btn danger" id="void">Void</button>' : ''}`) + `<div class="card">${doc()}</div>`;
   $('#printdoc').onclick = () => printHTML(doc());
   $('#print80').onclick = () => printHTML(receipt80(i), 'receipt80');
   if ($('#void')) $('#void').onclick = act(async () => { if (!confirm('Void this invoice? Stock from retail lines is returned.')) return; await POST(`/invoices/${i.id}/void`); pageInvoice(el, id); });
   if ($('#pay')) $('#pay').onclick = () => {
-    const m = modal(`<h2>Take payment</h2><form id="pf">${field('Amount', inp('amount', i.balance, 'type="number" step="0.01" required autofocus'))}${field('Method', sel('method', [['cash', 'Cash'], ['card', 'Card'], ['transfer', 'Bank transfer'], ['store_credit', 'Store credit'], ['other', 'Other']], 'cash'))}${field('Reference', inp('reference'))}<button class="btn primary">Record payment</button></form>`);
+    const m = modal(`<h2>Take payment</h2><form id="pf">${field('Amount', inp('amount', i.balance, 'type="number" step="0.01" required autofocus'))}${field('Method', sel('method', PAY_METHODS_FULL, 'cash'))}${field('Reference', inp('reference'))}<div class="row"><button class="btn primary">Record payment</button><button class="btn" type="button" id="splitpay">Split</button></div></form>`);
     $('#pf', m).onsubmit = act(async (e) => { await POST(`/invoices/${i.id}/payments`, form(e.target)); closeModal(); toast('Payment recorded'); pageInvoice(el, id); });
+    // Split payment on the invoice: the same Cash + Debit + Credit split
+    // as the till, against the balance. Each non-zero part is recorded as
+    // its own payment through the same endpoint as Take payment, so the
+    // invoice ends paid with one payment per method (e.g. $20 cash +
+    // $100 debit on a $120 repair). Debit/Credit are stored as the debit
+    // or credit they really were, like at the till.
+    $('#splitpay', m).onclick = () => {
+      const total = i.balance;
+      const m2 = modal(`<h2>Split payment</h2><p class="small muted">Balance ${money(total)} — split it across Cash, Debit and Credit. The amounts must add up to the balance.</p><form id="sf"><div class="grid g3">${field('Cash', inp('cash', '', 'type="number" min="0" step="0.01" placeholder="0.00"'))}${field('Debit', inp('debit', '', 'type="number" min="0" step="0.01" placeholder="0.00"'))}${field('Credit', inp('credit', '', 'type="number" min="0" step="0.01" placeholder="0.00"'))}</div><p class="small" id="srem">Remaining: ${money(total)}</p><button class="btn primary" id="sgo" disabled>Confirm split payment</button></form>`);
+      const upd = () => {
+        const vals = ['cash', 'debit', 'credit'].map((k) => Math.max(0, Number($(`#sf [name="${k}"]`, m2).value) || 0));
+        const rem = splitRemaining(total, vals[0], vals[1], vals[2]);
+        $('#srem', m2).textContent = `Remaining: ${money(Math.abs(rem) < 0.005 ? 0 : rem)}`;
+        $('#sgo', m2).disabled = Math.abs(rem) >= 0.005;
+      };
+      $$('#sf input', m2).forEach((x) => (x.oninput = upd));
+      $('#sf', m2).onsubmit = act(async () => {
+        const payments = ['cash', 'debit', 'credit'].map((k) => ({ method: k, amount: Math.max(0, Number($(`#sf [name="${k}"]`, m2).value) || 0) })).filter((p) => p.amount > 0);
+        if (!payments.length) throw new Error('Enter at least one payment');
+        for (const p of payments) await POST(`/invoices/${i.id}/payments`, p);
+        closeModal(); toast('Payment recorded'); pageInvoice(el, id);
+      });
+    };
   };
 }
 
@@ -1022,8 +1192,8 @@ async function pageReports(el) {
     <div class="card stat"><div class="n">${r.tickets_closed}<span class="muted" style="font-size:14px"> / ${r.tickets_created}</span></div><div class="l">Tickets closed / created</div></div><div class="card stat"><div class="n">${money(r.inventory_value)}</div><div class="l">Inventory value (cost)</div></div></div>
   <div class="grid g2" style="margin-top:14px">
     <div class="card"><h2>Daily sales</h2>${r.daily.map((x) => `<div class="row small" style="margin:3px 0"><span style="width:84px">${d(x.day)}</span><div class="grow"><div class="bar" style="width:${(x.revenue / max) * 100}%"></div></div><span style="width:80px" class="right">${money(x.revenue)}</span></div>`).join('') || '<div class="muted">No sales in range.</div>'}</div>
-    <div class="card"><h2>Payments by method</h2><table>${r.payments_by_method.map((p) => `<tr><td>${esc(p.method)}</td><td class="right">${money(p.amount)}</td></tr>`).join('') || '<tr><td class="muted">None</td></tr>'}</table>
-      <h2 style="margin-top:14px">Summary</h2><table><tr><td>Invoices</td><td class="right">${r.sales.invoices}</td></tr><tr><td>Tax collected</td><td class="right">${money(r.sales.tax)}</td></tr>${(r.sales.taxes || []).map((x) => `<tr><td>&nbsp;&nbsp;${esc(x.name)}</td><td class="right">${money(x.amount)}</td></tr>`).join('')}<tr><td>Cost of goods</td><td class="right">${money(r.sales.cogs)}</td></tr><tr><td>Outstanding balances</td><td class="right">${money(r.sales.outstanding)}</td></tr></table></div>
+    <div class="card"><h2>Payments by method</h2><table>${r.payments_by_method.map((p) => `<tr><td>${esc(payLabel(p.method))}</td><td class="right">${money(p.amount)}</td></tr>`).join('') || '<tr><td class="muted">None</td></tr>'}</table>
+      <h2 style="margin-top:14px">Summary</h2><table><tr><td>Invoices</td><td class="right">${r.sales.invoices}</td></tr><tr><td>Money received</td><td class="right">${money(r.sales.received)}</td></tr><tr><td>Tax collected</td><td class="right">${money(r.sales.tax)}</td></tr>${(r.sales.taxes || []).map((x) => `<tr><td>&nbsp;&nbsp;${esc(x.name)}</td><td class="right">${money(x.amount)}</td></tr>`).join('')}<tr><td>Cost of goods</td><td class="right">${money(r.sales.cogs)}</td></tr><tr><td>Outstanding balances</td><td class="right">${money(r.sales.outstanding)}</td></tr></table></div>
     <div class="card"><h2>Top devices repaired</h2><table>${r.top_repairs.map((x) => `<tr><td>${esc(x.device)}</td><td class="right">${x.n}</td></tr>`).join('') || '<tr><td class="muted">—</td></tr>'}</table></div>
     <div class="card"><h2>Top sellers</h2><table>${r.top_items.map((x) => `<tr><td>${esc(x.description)}</td><td class="right">${x.qty}</td><td class="right">${money(x.revenue)}</td></tr>`).join('') || '<tr><td class="muted">—</td></tr>'}</table></div>
     <div class="card"><h2>Open tickets by status</h2><table>${r.tickets_by_status.filter((x) => !S.closed_statuses.includes(x.status)).map((x) => `<tr><td>${statusPill(x.status)}</td><td class="right">${x.n}</td></tr>`).join('')}</table>
@@ -1031,7 +1201,7 @@ async function pageReports(el) {
   </div>
   <div class="card" style="margin-top:14px"><h2>Profit by repair type</h2>${r.by_repair_type.length ? `<div class="table-wrap"><table><tr><th>Repair type</th><th class="right">Jobs</th><th class="right">Revenue</th><th class="right">Parts cost</th><th class="right">Profit</th><th class="right">Per job</th><th class="right">Margin</th></tr>
     ${r.by_repair_type.map((x) => `<tr><td>${esc(x.repair_type)}</td><td class="right">${x.jobs}</td><td class="right">${money(x.revenue)}</td><td class="right">${money(x.cost)}</td><td class="right"><b>${money(x.profit)}</b></td><td class="right">${money(x.profit_per_job)}</td><td class="right">${x.margin_pct}%</td></tr>`).join('')}</table></div>` : '<div class="muted">No invoiced repairs in this range. Set a repair type on tickets to see this breakdown.</div>'}
-    <p class="small muted" style="margin-bottom:0">Revenue is before tax and after discounts, from invoiced repair tickets.</p></div>
+    <p class="small muted" style="margin-bottom:0">Revenue is before tax and after discounts, from invoiced repair tickets. A ticket with several repair types (e.g. screen + battery) splits its revenue, parts cost and profit evenly between them, so the rows add up to the real total; it still counts as one job under each type.</p></div>
   <div class="card" style="margin-top:14px"><h2>Technicians</h2>${r.by_technician.length ? `<div class="table-wrap"><table><tr><th>Technician</th><th class="right">Closed</th><th class="right">Hours logged</th><th class="right">Revenue</th><th class="right">Profit</th><th class="right">Revenue / hour</th><th class="right">Commission</th></tr>
     ${r.by_technician.map((x) => `<tr><td>${esc(x.tech)}</td><td class="right">${x.closed}</td><td class="right">${x.hours}</td><td class="right">${money(x.revenue)}</td><td class="right">${money(x.profit)}</td><td class="right">${x.hours ? money(x.revenue / x.hours) : '—'}</td><td class="right">${x.commission_rate ? `<b>${money(x.commission)}</b> <span class="small muted">(${x.commission_rate}% of ${esc(x.commission_basis)})</span>` : '<span class="muted small">no rate set</span>'}</td></tr>`).join('')}</table></div>` : '<div class="muted">—</div>'}
     <p class="small muted" style="margin-bottom:0">Set commission rates in Settings → Users, and choose profit or revenue as the basis in Settings → Tickets.</p></div>`;
@@ -1056,7 +1226,7 @@ async function pageSettings(el, tab = 'store') {
       ${field('Closed statuses (one per line)', `<textarea name="closed_statuses">${esc(S.closed_statuses.join('\n'))}</textarea>`)}
       ${field('Notify customer when status becomes (one per line)', `<textarea name="notify_statuses">${esc(S.notify_statuses.join('\n'))}</textarea>`)}
       ${field('Device checklist items (one per line)', `<textarea name="checklist" rows="8">${esc(S.checklist.join('\n'))}</textarea>`)}
-      <div class="grid g2">${field('Repair types (one per line — used for profit reports)', `<textarea name="repair_types" rows="8">${esc((S.repair_types || []).join('\n'))}</textarea>`)}
+      <div class="grid g2">${field('Repair types (one per line — a ticket can have several; used for profit reports)', `<textarea name="repair_types" rows="8">${esc((S.repair_types || []).join('\n'))}</textarea>`)}
       ${field('Extra ticket fields (one per line, e.g. VIN, Mileage, Color)', `<textarea name="ticket_custom_fields" rows="8" placeholder="VIN\nMileage\nColor">${esc((S.ticket_custom_fields || []).join('\n'))}</textarea>`)}</div>
       ${field('Technician commission is a % of', sel('commission_basis', [['profit', 'Profit (repair revenue − parts cost)'], ['revenue', 'Revenue (before tax)']], S.commission_basis))}
       <p class="small muted">Email/SMS notifications are sent when SMTP or Twilio settings are present in the server's environment (see README).</p><button class="btn primary">Save</button></form>`;

@@ -299,6 +299,25 @@ test('setup, tickets, inventory, invoices, MCP', async (t) => {
     assert.equal(invSingle.total, 105);
     await call('PUT', '/api/settings', { tax2_rate: 9.975 });
   });
+
+  await t.test('inventory groups by category, filters by category', async () => {
+    // Names interleave the categories on purpose: alphabetically "GrpApple"
+    // (GrpScreens) comes before "GrpZebra" (GrpCases), so a name-only list
+    // would put the screen first. Grouped by category, the GrpCases come
+    // first and the item with no category comes before them all. The
+    // category names are unique to this test: on Cloudflare all test files
+    // share one server, and another file creates a real "Cases" item.
+    await call('POST', '/api/items', { name: 'GrpZebra', category: 'GrpCases', cost: 1, price: 5, stock: 1 });
+    await call('POST', '/api/items', { name: 'GrpApple', category: 'GrpScreens', cost: 1, price: 5, stock: 1 });
+    await call('POST', '/api/items', { name: 'GrpMango', category: 'GrpCases', cost: 1, price: 5, stock: 1 });
+    await call('POST', '/api/items', { name: 'GrpLoose', cost: 1, price: 5, stock: 1 }); // no category
+    const names = (await call('GET', '/api/items?q=Grp')).body.map((i) => i.name);
+    assert.deepEqual(names, ['GrpLoose', 'GrpMango', 'GrpZebra', 'GrpApple']);
+    assert.deepEqual((await call('GET', '/api/items?category=GrpScreens')).body.map((i) => i.name), ['GrpApple']);
+    assert.deepEqual((await call('GET', '/api/items?category=GrpCases')).body.map((i) => i.name), ['GrpMango', 'GrpZebra']);
+    // The filter trims, like the kind filter.
+    assert.deepEqual((await call('GET', '/api/items?category=' + encodeURIComponent(' GrpScreens '))).body.map((i) => i.name), ['GrpApple']);
+  });
 });
 
 // The 80 mm receipt is client-side only, so this test pulls the receipt80
@@ -317,7 +336,27 @@ test('80mm thermal receipt renders the invoice with both taxes', () => {
   const escStub = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const moneyStub = (n) => `$${(Number(n) || 0).toFixed(2)}`;
   const SStub = { store_name: 'CellTop', store_address: '1134-A Mont-Royal E', store_phone: '514-523-2008', store_email: '', terms: 'No refunds on parts.' };
-  const receipt80 = new Function('esc', 'money', 'dt', 'S', js.slice(start, end) + '; return receipt80;')(escStub, moneyStub, (s) => s || '', SStub);
+  // receipt80 prints tax-inclusive lines at their before-tax price, so it
+  // needs the printUnitPrice helper (and printRateSum behind it) in scope.
+  const blockArrow = (name) => {
+    const marker = 'const ' + name + ' = ';
+    const s0 = js.indexOf(marker); assert.notEqual(s0, -1, name + ' missing from public/app.js');
+    const open = js.indexOf('{', s0); let d = 0; let e = -1;
+    for (let k = open; k < js.length; k++) {
+      if (js[k] === '{') d++;
+      if (js[k] === '}') { d--; if (d === 0) { e = k + 1; break; } }
+    }
+    assert.notEqual(e, -1, 'could not find the end of ' + name);
+    return js.slice(s0, e + 1);
+  };
+  const helpers = blockArrow('printRateSum') + '\n' + blockArrow('printUnitPrice') + '\n';
+  // receipt80 renders payment methods through payLabel (lot 7): take the
+  // real definitions out of public/app.js so the extracted builder renders
+  // exactly what the till renders.
+  const payLabelSrc = js.match(/const PAY_LABELS = \{[^}]+\};\s*const payLabel = \(m\) => [^;]+;/);
+  assert.ok(payLabelSrc, 'payLabel missing from public/app.js');
+  const payLabel = new Function(`${payLabelSrc[0]}; return payLabel;`)();
+  const receipt80 = new Function('esc', 'money', 'dt', 'S', 'payLabel', helpers + js.slice(start, end) + '; return receipt80;')(escStub, moneyStub, (s) => s || '', SStub, payLabel);
   const inv = {
     number: 'INV-1', status: 'paid', created_at: '2026-12-07 10:00:00', customer_name: 'Ana', customer_phone: '', customer_email: '',
     ticket_number: 'T-1', warranty_days: 30,

@@ -55,6 +55,22 @@ function extractFunction(src, name) {
   return src.slice(start, end);
 }
 
+// Extract `const name = (...) => { ... };` — a block-bodied arrow function.
+function extractBlockArrow(src, name) {
+  const marker = 'const ' + name + ' = ';
+  const start = src.indexOf(marker);
+  assert.notEqual(start, -1, name + ' missing from public/app.js');
+  const open = src.indexOf('{', start);
+  assert.notEqual(open, -1, 'could not find the body of ' + name);
+  let depth = 0; let end = -1;
+  for (let k = open; k < src.length; k++) {
+    if (src[k] === '{') depth++;
+    if (src[k] === '}') { depth--; if (depth === 0) { end = k + 1; break; } }
+  }
+  assert.notEqual(end, -1, 'could not find the end of ' + name);
+  return src.slice(start, end + 1); // trailing ';'
+}
+
 const escStub = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const moneyStub = (n) => `$${(Number(n) || 0).toFixed(2)}`;
 const dtStub = (s) => s || '';
@@ -63,7 +79,12 @@ function loadDocHead(S) {
   return new Function('esc', 'dt', 'S', extractFunction(js, 'docHead') + '; return docHead;')(escStub, dtStub, S);
 }
 function loadReceipt80(S) {
-  return new Function('esc', 'money', 'dt', 'S', extractFunction(js, 'receipt80') + '; return receipt80;')(escStub, moneyStub, dtStub, S);
+  // receipt80 prints tax-inclusive lines at their before-tax price, so it
+  // needs the printUnitPrice helper (and printRateSum behind it) in scope.
+  return new Function('esc', 'money', 'dt', 'S',
+    extractBlockArrow(js, 'printRateSum') + '\n'
+    + extractBlockArrow(js, 'printUnitPrice') + '\n'
+    + extractFunction(js, 'receipt80') + '; return receipt80;')(escStub, moneyStub, dtStub, S);
 }
 
 const EMAIL = 'o@x.com'; const PASSWORD = 'password123'; // same as app.test.js

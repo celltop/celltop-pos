@@ -81,12 +81,13 @@ function buildServer(actor) {
       new_customer: z.object({ first_name: z.string(), last_name: z.string().optional(), phone: z.string().optional(), email: z.string().optional() }).optional(),
       device_type: z.string().optional(), brand: z.string().optional(), model: z.string().optional(), serial: z.string().optional().describe('IMEI or serial'),
       issue: z.string(), estimate: z.number().optional(), due_date: z.string().optional().describe('YYYY-MM-DD'), priority: z.enum(['low', 'normal', 'high', 'urgent']).optional(),
-      repair_type: z.string().optional().describe(`One of: ${settings.repair_types.join(', ')}`),
+      repair_types: z.array(z.string()).optional().describe(`Repair types for this job — several allowed, e.g. screen and battery. Each one of: ${settings.repair_types.join(', ')}`),
+      repair_type: z.string().optional().describe(`Single repair type (older form of repair_types). One of: ${settings.repair_types.join(', ')}`),
       custom: z.record(z.string(), z.string()).optional().describe(settings.ticket_custom_fields.length ? `Extra fields: ${settings.ticket_custom_fields.join(', ')}` : 'Extra fields (none configured)'),
     },
     WRITE, (a) => S.createTicket({ ...a, customer: a.new_customer }, actor));
   tool('record_deposit', 'Record deposit on ticket', 'Record money taken up-front on a repair ticket (before the invoice). It is applied automatically when the ticket is invoiced. Ask the user before calling.',
-    { ticket_id: z.number().int(), amount: z.number(), method: z.enum(['cash', 'card', 'transfer', 'other']).default('cash'), reference: z.string().default('') },
+    { ticket_id: z.number().int(), amount: z.number(), method: z.enum(['cash', 'debit', 'credit', 'card', 'transfer', 'other']).default('cash'), reference: z.string().default('') },
     WRITE, (a) => S.addDeposit(a, actor));
   tool('log_repair_time', 'Log time on a ticket', 'Add minutes a technician spent on a repair (for job costing and technician reports).',
     { ticket_id: z.number().int(), minutes: z.number(), user_id: z.number().int().describe('Technician user id (see shop_info → team)') },
@@ -124,7 +125,7 @@ function buildServer(actor) {
   tool('get_invoice', 'Get invoice', 'Invoice with lines, payments and balance. Accepts id or number.',
     { invoice: z.union([z.number(), z.string()]) }, READ, ({ invoice }) => S.getInvoice(invoice));
   tool('record_payment', 'Record payment', 'Record a payment against an invoice. Ask the user before calling.',
-    { invoice_id: z.number().int(), amount: z.number().optional().describe('Defaults to the full balance'), method: z.enum(['cash', 'card', 'transfer', 'store_credit', 'other']).default('cash'), reference: z.string().default('') },
+    { invoice_id: z.number().int(), amount: z.number().optional().describe('Defaults to the full balance'), method: z.enum(['cash', 'debit', 'credit', 'card', 'transfer', 'store_credit', 'other']).default('cash'), reference: z.string().default('') },
     WRITE, (a) => S.recordPayment(a, actor));
 
   // ---- appointments & reports

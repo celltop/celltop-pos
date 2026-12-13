@@ -232,26 +232,52 @@ function saveCustomer(data, id = null) {
 }
 
 // ---------------------------------------------------------------- inventory
-function searchItems({ q = '', kind = '', low = false, limit = 200 } = {}) {
+function searchItems({ q = '', kind = '', category = '', supplier = '', low = false, limit = 200 } = {}) {
   const like = `%${q.trim()}%`;
+  // Category filter: exact match on the trimmed free-text category, like
+  // the kind filter. The list is grouped by category (empty category
+  // first), alphabetical by name inside each group — the Inventory tab
+  // renders a header row per group, so the list reads category by
+  // category instead of one long alphabetical list.
+  const cat = String(category || '').trim();
+  // Supplier filter: same exact match on the free-text supplier, so the
+  // shop can list one supplier's low stock and place that order.
+  const sup = String(supplier || '').trim();
+  // Low stock excludes services (nothing to reorder), devices (each
+  // one is unique by IMEI — a sold device is gone, not low stock, and
+  // can never be reordered) and items flagged no_low_stock_alert (the
+  // shop will not reorder them, so alerting is pure noise). This one
+  // query feeds the dashboard card, the Inventory "Low stock only"
+  // filter (with the supplier filter), the reorder list/report and
+  // the MCP low-stock tools, so the opt-out applies to all of them.
   const rows = all(
     `SELECT * FROM items WHERE active = 1
        AND (? = '' OR name LIKE ? OR sku LIKE ? OR barcode = ? OR category LIKE ? OR supplier_sku LIKE ?
             OR brand LIKE ? OR model LIKE ? OR color LIKE ? OR storage LIKE ?
             OR EXISTS (SELECT 1 FROM serials s WHERE s.item_id = items.id AND s.serial LIKE ?))
        AND (? = '' OR kind = ?)
-       AND (? = 0 OR (kind <> 'service' AND stock <= min_stock))
-     ORDER BY name LIMIT ?`,
-    q.trim(), like, like, q.trim(), like, like, like, like, like, like, like, kind, kind, low ? 1 : 0, lim(limit, 200),
+       AND (? = '' OR TRIM(category) = ?)
+       AND (? = '' OR TRIM(supplier) = ?)
+       AND (? = 0 OR (kind NOT IN ('service', 'device') AND no_low_stock_alert = 0 AND stock <= min_stock))
+     ORDER BY category, name LIMIT ?`,
+    q.trim(), like, like, q.trim(), like, like, like, like, like, like, like, kind, kind, cat, cat, sup, sup, low ? 1 : 0, lim(limit, 200),
   );
   // Serials ride with the list so the till can find a device by IMEI:
   // scanning types the serial into the search box, and the lookup runs
   // against this list — exactly like a barcode today. Devices are few,
   // so one extra query for the whole list is cheap.
+  // The serials lookup is chunked: one IN (...) per 50 ids. A single
+  // list-wide IN breaks once the shop holds just over a hundred items —
+  // Cloudflare's SQLite caps bound variables well below the list size,
+  // and the whole GET /items (till + Inventory) 500s. Chunking keeps
+  // every statement small no matter how large the catalogue grows.
   if (rows.length) {
     const byId = {};
-    all(`SELECT item_id, serial FROM serials WHERE item_id IN (${rows.map(() => '?').join(',')})`, ...rows.map((r) => r.id))
-      .forEach((s) => (byId[s.item_id] = byId[s.item_id] || []).push(s.serial));
+    for (let i = 0; i < rows.length; i += 50) {
+      const chunk = rows.slice(i, i + 50);
+      all(`SELECT item_id, serial FROM serials WHERE item_id IN (${chunk.map(() => '?').join(',')})`, ...chunk.map((r) => r.id))
+        .forEach((s) => (byId[s.item_id] = byId[s.item_id] || []).push(s.serial));
+    }
     rows.forEach((r) => { if (byId[r.id]) r.serials = byId[r.id]; });
   }
   return rows;
@@ -282,10 +308,14 @@ function deviceName(data) {
   return extra ? `${base} · ${extra}` : base;
 }
 function saveItem(data, id = null, actor) {
-  const f = ['sku', 'name', 'category', 'subcategory', 'model', 'brand', 'battery_pct', 'grade', 'color', 'storage', 'kind', 'cost', 'price', 'min_stock', 'supplier', 'supplier_sku', 'barcode', 'taxable'];
+  const f = ['sku', 'name', 'category', 'subcategory', 'model', 'brand', 'battery_pct', 'grade', 'color', 'storage', 'kind', 'cost', 'price', 'min_stock', 'no_low_stock_alert', 'supplier', 'supplier_sku', 'barcode', 'taxable'];
   const val = (k) => {
     if (['cost', 'price', 'min_stock'].includes(k)) return Number(data[k]) || 0;
     if (k === 'taxable') return (data[k] === false || data[k] === 0 ? 0 : 1);
+    // Boolean-ish, but default off (unlike taxable): the editor checkbox
+    // sends true/false, the API may send 1/0, and a CSV import sends the
+    // strings '1'/'true'/'yes'. Anything else means alert as usual.
+    if (k === 'no_low_stock_alert') return (data[k] === true || data[k] === 1 || ['1', 'true', 'yes'].includes(String(data[k]).trim().toLowerCase()) ? 1 : 0);
     if (k === 'sku') return (data[k] ? String(data[k]) : null);
     if (k === 'battery_pct') return (data[k] === '' || data[k] == null ? null : Math.round(Number(data[k]) || 0));
     if (k === 'grade') return String(data[k] || '').toUpperCase();
@@ -343,7 +373,10 @@ function adjustStock({ item_id, qty, reason = 'Adjustment', ref = '' }, actor) {
   run('UPDATE items SET stock = stock + ? WHERE id = ?', qty, item_id);
   run('INSERT INTO stock_moves (item_id, qty, reason, ref, user_id) VALUES (?, ?, ?, ?, ?)', item_id, qty, reason, ref, actor?.id || null);
   const after = get('SELECT * FROM items WHERE id = ?', item_id);
-  if (qty < 0 && item.stock > item.min_stock && after.stock <= after.min_stock) emit('stock.low', { id: after.id, name: after.name, sku: after.sku, supplier_sku: after.supplier_sku, stock: after.stock, min_stock: after.min_stock });
+  // Devices never alert: each one is unique (its own IMEI), so a sold
+  // device can never be reordered — it is not low stock, it is gone.
+  // Neither do items the shop flagged "don't alert when low".
+  if (qty < 0 && item.kind !== 'device' && !item.no_low_stock_alert && item.stock > item.min_stock && after.stock <= after.min_stock) emit('stock.low', { id: after.id, name: after.name, sku: after.sku, supplier_sku: after.supplier_sku, stock: after.stock, min_stock: after.min_stock });
   return after;
 }
 // CSV import: all rows or none, with the failing row named.
@@ -459,9 +492,56 @@ function quoteRepair({ device = '', repair = '' }) {
 }
 
 // ---------------------------------------------------------------- tickets
+// A ticket can carry several repair types at once (screen + battery).
+// They are stored as a JSON array in the existing repair_type text
+// column — no migration, and legacy rows holding one plain value
+// (every ticket created before this) parse as a single type. The API
+// exposes repair_types (array) and keeps repair_type as the joined
+// string older readers expect.
+function parseRepairTypes(value) {
+  if (Array.isArray(value)) return [...new Set(value.map((x) => String(x).trim()).filter(Boolean))];
+  const s = String(value || '').trim();
+  if (!s) return [];
+  if (s.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(s);
+      if (Array.isArray(parsed)) return parseRepairTypes(parsed);
+    } catch { /* not JSON: a legacy plain value that starts with [ */ }
+  }
+  return [s];
+}
+// Accepts repair_types (array) and/or the legacy repair_type string
+// (one type, a JSON array, or several joined with ", "), validates
+// against the configured list, and rewrites data.repair_type to the
+// stored form. Types already stored on the ticket (existing) stay
+// allowed even if the shop has since removed them from Settings, so
+// editing an old ticket never forces dropping its type. An empty
+// selection is allowed, as before.
+function normalizeRepairTypes(data, existing = []) {
+  if (!('repair_types' in data) && !('repair_type' in data)) return;
+  const allowed = new Set([...(getSettings().repair_types || []), ...existing]);
+  const fromString = (value) => {
+    const s = String(value || '').trim();
+    if (!s) return [];
+    if (s.startsWith('[')) { const parsed = parseRepairTypes(s); if (parsed.length !== 1 || parsed[0] !== s) return parsed; }
+    if (allowed.has(s)) return [s];
+    return s.split(',').map((x) => x.trim()).filter(Boolean);
+  };
+  const list = [];
+  if (Array.isArray(data.repair_types)) list.push(...data.repair_types.map((x) => String(x).trim()).filter(Boolean));
+  else if (data.repair_types != null) list.push(...fromString(data.repair_types));
+  if (data.repair_type != null) list.push(...fromString(data.repair_type));
+  const types = [...new Set(list)];
+  const bad = types.filter((x) => !allowed.has(x));
+  if (bad.length) throw new AppError(`Unknown repair type: ${bad.join(', ')}. Valid: ${[...allowed].join(', ') || '(none configured)'}`);
+  data.repair_type = types.length ? JSON.stringify(types) : '';
+  delete data.repair_types;
+}
 function parseTicket(t) {
   if (!t) return t;
   for (const k of ['pre_checklist', 'post_checklist', 'custom']) { try { t[k] = JSON.parse(t[k] || '{}'); } catch { t[k] = {}; } }
+  t.repair_types = parseRepairTypes(t.repair_type);
+  t.repair_type = t.repair_types.join(', ');
   return t;
 }
 function listTickets({ q = '', status = '', open = false, assigned_to = null, customer_id = null, limit = 200 } = {}) {
@@ -470,25 +550,28 @@ function listTickets({ q = '', status = '', open = false, assigned_to = null, cu
   const closed = s.closed_statuses;
   const rows = all(
     `SELECT t.id, t.number, t.status, t.priority, t.due_date, t.device_type, t.brand, t.model, t.serial, t.issue,
-            t.estimate, t.created_at, t.updated_at, t.tracking_code, t.invoice_id, t.customer_id,
+            t.estimate, t.created_at, t.updated_at, t.tracking_code, t.invoice_id, t.customer_id, t.repair_type,
             c.first_name || ' ' || c.last_name AS customer_name, c.phone AS customer_phone,
             u.name AS assigned_name, t.assigned_to
      FROM tickets t JOIN customers c ON c.id = t.customer_id LEFT JOIN users u ON u.id = t.assigned_to
      WHERE (? = '' OR t.number LIKE ? OR t.serial LIKE ? OR t.brand || ' ' || t.model LIKE ?
-            OR c.first_name || ' ' || c.last_name LIKE ? OR c.phone LIKE ? OR t.issue LIKE ?)
+            OR c.first_name || ' ' || c.last_name LIKE ? OR c.phone LIKE ? OR t.issue LIKE ? OR t.repair_type LIKE ?)
        AND (? = '' OR t.status = ?)
        AND (? IS NULL OR t.assigned_to = ?)
        AND (? IS NULL OR t.customer_id = ?)
        AND (? = 0 OR t.status NOT IN (SELECT value FROM json_each(?)))
      ORDER BY CASE WHEN t.due_date IS NULL OR t.due_date = '' THEN 1 ELSE 0 END, t.due_date, t.id DESC
      LIMIT ?`,
-    q.trim(), like, like, like, like, like, like, status, status,
+    q.trim(), like, like, like, like, like, like, like, status, status,
     assigned_to, assigned_to, customer_id, customer_id, open ? 1 : 0, JSON.stringify(closed),
     lim(limit, 200),
   );
   const today = localToday();
   return rows
-    .map((t) => ({ ...t, overdue: !!t.due_date && t.due_date < today && !closed.includes(t.status) }));
+    .map((t) => {
+      const repair_types = parseRepairTypes(t.repair_type);
+      return { ...t, repair_types, repair_type: repair_types.join(', '), overdue: !!t.due_date && t.due_date < today && !closed.includes(t.status) };
+    });
 }
 function getTicket(idOrNumber) {
   const t = parseTicket(get(
@@ -531,7 +614,7 @@ function createTicket(data, actor) {
     if (Number(data.deposit?.amount) > 0) addDeposit({ ticket_id: id, ...data.deposit }, actor);
     audit(actor?.name, 'ticket.create', number);
     const full = getTicket(id);
-    emit('ticket.created', { id: full.id, number: full.number, status: full.status, device: [full.brand, full.model].filter(Boolean).join(' '), repair_type: full.repair_type, issue: full.issue, estimate: full.estimate, due_date: full.due_date, tracking_code: full.tracking_code, customer: { id: full.customer_id, name: full.customer_name, phone: full.customer_phone, email: full.customer_email } });
+    emit('ticket.created', { id: full.id, number: full.number, status: full.status, device: [full.brand, full.model].filter(Boolean).join(' '), repair_type: full.repair_type, repair_types: full.repair_types, issue: full.issue, estimate: full.estimate, due_date: full.due_date, tracking_code: full.tracking_code, customer: { id: full.customer_id, name: full.customer_name, phone: full.customer_phone, email: full.customer_email } });
     return full;
   });
 }
@@ -541,7 +624,9 @@ function cleanCustom(c) {
   return Object.fromEntries(Object.entries(c).slice(0, 30).map(([k, v]) => [String(k).slice(0, 60), String(v ?? '').slice(0, 500)]));
 }
 // Validates and normalises editable ticket fields in place.
-function checkTicketFields(data) {
+// existingRepairTypes: types already stored on the ticket being edited
+// (kept valid even if removed from Settings since).
+function checkTicketFields(data, existingRepairTypes = []) {
   if ('priority' in data && data.priority && !PRIORITIES.includes(data.priority)) throw new AppError(`priority must be one of ${PRIORITIES.join(', ')}`);
   if ('assigned_to' in data) {
     data.assigned_to = data.assigned_to ? int(data.assigned_to) : null;
@@ -551,14 +636,15 @@ function checkTicketFields(data) {
   if ('estimate' in data) data.estimate = money(data.estimate);
   if ('warranty_days' in data) data.warranty_days = Math.max(0, int(data.warranty_days));
   if ('custom' in data) data.custom = cleanCustom(data.custom);
-  for (const k of ['device_type', 'brand', 'model', 'serial', 'passcode', 'issue', 'repair_type']) if (k in data && data[k] != null) data[k] = String(data[k]);
+  for (const k of ['device_type', 'brand', 'model', 'serial', 'passcode', 'issue']) if (k in data && data[k] != null) data[k] = String(data[k]);
+  normalizeRepairTypes(data, existingRepairTypes);
   if ('signature' in data && data.signature && !/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(data.signature)) throw new AppError('Invalid signature image');
 }
 function updateTicket(id, data, actor) {
   const t = getTicket(id);
   const s = getSettings();
   const f = ['priority', 'assigned_to', 'due_date', 'device_type', 'brand', 'model', 'serial', 'passcode', 'issue', 'estimate', 'warranty_days', 'pre_checklist', 'post_checklist', 'signature', 'repair_type', 'custom'];
-  checkTicketFields(data);
+  checkTicketFields(data, t.repair_types);
   return tx(() => {
     const sets = f.filter((k) => k in data);
     if (sets.length) {
@@ -945,7 +1031,10 @@ function recordPayment({ invoice_id, method = 'cash', amount, reference = '' }, 
   return tx(() => {
     const inv = getInvoice(invoice_id);
     if (inv.status === 'void') throw new AppError('Invoice is void');
-    if (!['cash', 'card', 'transfer', 'store_credit', 'other'].includes(method)) throw new AppError('method must be cash, card, transfer, store_credit or other');
+    // 'debit' and 'credit' replaced 'card' at the till (lot 7): a card sale is
+    // now recorded as the debit or credit it really was. 'card' stays valid
+    // for invoices paid before that change, and for the seed data.
+    if (!['cash', 'debit', 'credit', 'card', 'transfer', 'store_credit', 'other'].includes(method)) throw new AppError('method must be cash, debit, credit, card, transfer, store_credit or other');
     const amt = money(amount ?? inv.balance);
     if (!(amt > 0)) throw new AppError('Payment amount must be greater than zero');
     if (amt > inv.balance + 0.004) throw new AppError(`Amount is more than the balance due (${inv.balance.toFixed(2)})`);
@@ -1128,6 +1217,18 @@ function clockStatus(user) {
   return { clocked_in: !!get('SELECT 1 FROM time_clock WHERE user_id = ? AND clock_out IS NULL', user.id), running_timer: runningTimer(user) };
 }
 
+// Money actually received in a period: invoice payments plus ticket
+// deposits not yet applied to an invoice (once applied, the deposit is
+// represented by the invoice payment, so the union never double-counts).
+// Revenue counts invoice totals by creation date; a deposit is not a
+// sale until the repair is invoiced, so received and revenue differ on
+// any day a deposit is taken — the shop reads its day by money in.
+const RECEIVED_SQL = `SELECT p.method, p.amount, p.created_at FROM payments p JOIN invoices i ON i.id = p.invoice_id WHERE i.status <> 'void'
+        UNION ALL SELECT method, amount, created_at FROM ticket_deposits WHERE invoice_id IS NULL`;
+function receivedBetween(f, t) {
+  return money(get(`SELECT COALESCE(SUM(amount),0) AS v FROM (${RECEIVED_SQL}) WHERE ${localDay('created_at')} BETWEEN ? AND ?`, f, t).v);
+}
+
 // ---------------------------------------------------------------- reports
 // All dates are the shop's local calendar days (Settings → Store → Time zone).
 function report({ from, to } = {}) {
@@ -1155,11 +1256,9 @@ function report({ from, to } = {}) {
                     WHERE i.status <> 'void' AND ${day('i.created_at')} BETWEEN ? AND ?`, f, t).cogs;
   return {
     from: f, to: t, currency: s.currency, timezone: s.timezone,
-    sales: { ...sales, revenue: money(sales.revenue), tax: money(sales.tax), taxes, outstanding: money(sales.outstanding), cogs: money(cogs), gross_profit: money(sales.revenue - sales.tax - cogs) },
+    sales: { ...sales, revenue: money(sales.revenue), received: receivedBetween(f, t), tax: money(sales.tax), taxes, outstanding: money(sales.outstanding), cogs: money(cogs), gross_profit: money(sales.revenue - sales.tax - cogs) },
     daily: all(`SELECT ${day('created_at')} AS day, ROUND(SUM(total),2) AS revenue, COUNT(*) AS invoices FROM invoices WHERE ${inv} GROUP BY day ORDER BY day`, f, t),
-    payments_by_method: all(`SELECT method, ROUND(SUM(amount),2) AS amount FROM (
-        SELECT p.method, p.amount, p.created_at FROM payments p JOIN invoices i ON i.id = p.invoice_id WHERE i.status <> 'void'
-        UNION ALL SELECT method, amount, created_at FROM ticket_deposits WHERE invoice_id IS NULL)
+    payments_by_method: all(`SELECT method, ROUND(SUM(amount),2) AS amount FROM (${RECEIVED_SQL})
       WHERE ${day('created_at')} BETWEEN ? AND ? GROUP BY method`, f, t),
     deposits_held: money(get('SELECT COALESCE(SUM(amount),0) AS v FROM ticket_deposits WHERE invoice_id IS NULL').v),
     tickets_created: get(`SELECT COUNT(*) AS n FROM tickets WHERE ${day('created_at')} BETWEEN ? AND ?`, f, t).n,
@@ -1182,12 +1281,43 @@ const repairRows = () => `SELECT t.id AS ticket_id, t.repair_type, t.assigned_to
        (SELECT COALESCE(SUM(qty * unit_cost),0) FROM invoice_lines WHERE invoice_id = i.id) AS cost
   FROM invoices i JOIN tickets t ON t.id = i.ticket_id
   WHERE i.status <> 'void' AND ${localDay('i.created_at')} BETWEEN ? AND ?`;
+// A job with several repair types (screen + battery) splits its
+// revenue and parts cost evenly between them — leftover cents go to
+// the first types — so the rows add back up to the job total instead
+// of counting the same profit once per type. Jobs still counts 1 for
+// each type the job involved, so the jobs column can add up to more
+// than the number of tickets.
 function byRepairType(f, t) {
-  return all(`SELECT COALESCE(NULLIF(repair_type,''),'Unspecified') AS repair_type, COUNT(*) AS jobs,
-                     ROUND(SUM(revenue),2) AS revenue, ROUND(SUM(cost),2) AS cost, ROUND(SUM(revenue - cost),2) AS profit,
-                     ROUND(SUM(revenue - cost) / COUNT(*), 2) AS profit_per_job,
-                     CASE WHEN SUM(revenue) > 0 THEN ROUND(100.0 * SUM(revenue - cost) / SUM(revenue), 1) ELSE 0 END AS margin_pct
-              FROM (${repairRows()}) GROUP BY 1 ORDER BY profit DESC`, f, t);
+  const splitCents = (amount, n) => {
+    const cents = Math.round((Number(amount) || 0) * 100);
+    const base = Math.trunc(cents / n);
+    const rest = cents - base * n;
+    return Array.from({ length: n }, (_, i) => (base + (i < Math.abs(rest) ? Math.sign(rest) : 0)) / 100);
+  };
+  const byType = new Map();
+  for (const row of all(repairRows(), f, t)) {
+    const types = parseRepairTypes(row.repair_type);
+    const list = types.length ? types : ['Unspecified'];
+    const revenues = splitCents(row.revenue, list.length);
+    const costs = splitCents(row.cost, list.length);
+    list.forEach((type, i) => {
+      const agg = byType.get(type) || { repair_type: type, jobs: 0, revenue: 0, cost: 0 };
+      agg.jobs += 1;
+      agg.revenue = money(agg.revenue + revenues[i]);
+      agg.cost = money(agg.cost + costs[i]);
+      byType.set(type, agg);
+    });
+  }
+  return [...byType.values()]
+    .map((x) => {
+      const profit = money(x.revenue - x.cost);
+      return {
+        ...x, profit,
+        profit_per_job: x.jobs ? money(profit / x.jobs) : 0,
+        margin_pct: x.revenue > 0 ? Math.round((1000 * profit) / x.revenue) / 10 : 0,
+      };
+    })
+    .sort((a, b) => b.profit - a.profit);
 }
 function byTechnician(f, t, s) {
   const basis = s.commission_basis === 'revenue' ? 'revenue' : 'profit';
@@ -1210,6 +1340,7 @@ function dashboard() {
     overdue: open.filter((t) => t.overdue).length,
     ready_for_pickup: open.filter((t) => t.status === 'Ready for pickup').length,
     today_revenue: money(get(`SELECT COALESCE(SUM(total),0) AS v FROM invoices WHERE status <> 'void' AND ${localDay('created_at')} = ?`, today).v),
+    today_received: receivedBetween(today, today),
     today_appointments: listAppointments({ from: today, to: today }),
     low_stock: searchItems({ low: true, limit: 50 }),
     by_status: s.ticket_statuses.map((st) => ({ status: st, n: open.filter((t) => t.status === st).length })).filter((x) => x.n),
