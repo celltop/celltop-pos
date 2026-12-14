@@ -86,6 +86,7 @@ A Cloudflare install is a copy in the shop's GitHub account. It does **not** upd
 - Partial payments and unpaid invoices. One-click invoice from a ticket.
 - Print or save as PDF through the browser. Invoices also print as an 80 mm thermal receipt (stacked rows, no wide table) from the "Print 80mm receipt" button on the invoice page — set the printer's paper size to 80 mm in the print dialog.
 - Void an invoice: retail stock returns, store credit is refunded, deposits go back to the ticket. Cash, debit and credit refunds are flagged for the shop to handle.
+- Change an invoice's date (manager only, "Change date" on the invoice page): for a sale voided and redone after midnight, so it counts on the right day. The invoice and its payments move together to the chosen past day (future dates refused), so daily revenue and money received both follow; deposit payments keep the date the deposit was taken. An invoice can also be created with a past date through the API (`date` on create, manager only).
 
 ### Customers
 - Search by name, phone, email or company. Each customer shows their tickets and invoices.

@@ -381,3 +381,37 @@ test('80mm thermal receipt renders the invoice with both taxes', () => {
   // print at 14px, not the 11px that came out tiny and unreadable.
   assert.match(css, /#print-area\.receipt80\s*\{[^}]*font-size:\s*14px/);
 });
+
+test('invoice date can be moved to a past day (manager only), reports follow', async () => {
+  await call('PUT', '/api/settings', { timezone: 'America/Toronto' });
+  const dayStr = (offset) => new Date(Date.now() + offset * 864e5).toLocaleDateString('en-CA', { timeZone: 'America/Toronto' });
+  const today = dayStr(0); const yesterday = dayStr(-1); const tomorrow = dayStr(1);
+  const repDay = async (d) => (await call('GET', `/api/reports?from=${d}&to=${d}`)).body.sales;
+  const beforeToday = await repDay(today); const beforeYday = await repDay(yesterday);
+  // A sale rung up today, paid in full.
+  const inv = (await call('POST', '/api/invoices', { lines: [{ description: 'Backdate test', unit_price: 100, taxable: 0 }], payments: [{ method: 'cash', amount: 100 }] })).body;
+  assert.equal(inv.status, 'paid');
+  assert.equal((await repDay(today)).revenue, beforeToday.revenue + 100);
+  // Future and bogus dates are refused.
+  assert.equal((await call('POST', `/api/invoices/${inv.id}/date`, { date: tomorrow })).status, 400);
+  assert.equal((await call('POST', `/api/invoices/${inv.id}/date`, { date: '2026-02-30' })).status, 400);
+  assert.equal((await call('POST', `/api/invoices/${inv.id}/date`, { date: 'yesterday' })).status, 400);
+  // Moving it to yesterday moves revenue AND money received with it.
+  const moved = await call('POST', `/api/invoices/${inv.id}/date`, { date: yesterday });
+  assert.equal(moved.status, 200, JSON.stringify(moved.body));
+  assert.equal((await repDay(today)).revenue, beforeToday.revenue);
+  assert.equal((await repDay(today)).received, beforeToday.received);
+  assert.equal((await repDay(yesterday)).revenue, beforeYday.revenue + 100);
+  assert.equal((await repDay(yesterday)).received, beforeYday.received + 100);
+  // Backdated creation stamps invoice and payment on that day too.
+  const inv2 = (await call('POST', '/api/invoices', { date: yesterday, lines: [{ description: 'Backdated sale', unit_price: 50, taxable: 0 }], payments: [{ method: 'debit', amount: 50 }] })).body;
+  assert.equal((await repDay(yesterday)).revenue, beforeYday.revenue + 150);
+  assert.equal((await repDay(yesterday)).received, beforeYday.received + 150);
+  assert.equal((await call('POST', '/api/invoices', { date: tomorrow, lines: [{ description: 'Future', unit_price: 1, taxable: 0 }] })).status, 400);
+  // A tech can neither move a date nor backdate a new invoice.
+  await call('POST', '/api/users', { name: 'Tech', email: 'tech@x.com', password: 'password123', role: 'tech' });
+  await call('POST', '/api/login', { email: 'tech@x.com', password: 'password123' });
+  assert.equal((await call('POST', `/api/invoices/${inv.id}/date`, { date: today })).status, 403);
+  assert.equal((await call('POST', '/api/invoices', { date: yesterday, lines: [{ description: 'Tech backdate', unit_price: 1, taxable: 0 }] })).status, 403);
+  await call('POST', '/api/login', { email: 'o@x.com', password: 'password123' });
+});

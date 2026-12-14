@@ -194,6 +194,8 @@ function saveState(statePath, state) {
 
 function runGmailCli(cli, args) {
   const out = execFileSync(cli, args, { encoding: 'utf8', maxBuffer: 10 * 1024 * 1024 });
+  // No messages in the window -> the CLI prints nothing at all.
+  if (!out || !out.trim()) return {};
   return JSON.parse(out);
 }
 
@@ -212,7 +214,15 @@ function readMessages(cli, ids) {
   return [];
 }
 
+const DEFAULT_POS_HELPER = path.join(os.homedir(), 'workspace', 'custom-connectors', 'custom.celltop-pos', 'bin', 'celltop-pos.py');
 async function createAppointment(posUrl, apiKey, payload) {
+  // Preferred path: the vault-backed connector helper, so no raw API
+  // key ever sits in an environment variable.
+  const helper = process.env.POS_HELPER || (fs.existsSync(DEFAULT_POS_HELPER) ? DEFAULT_POS_HELPER : '');
+  if (helper && !apiKey) {
+    const out = execFileSync('python3', [helper, 'POST', '/api/appointments', '--data', JSON.stringify(payload)], { encoding: 'utf8', maxBuffer: 10 * 1024 * 1024 });
+    return JSON.parse(out);
+  }
   const res = await fetch(`${posUrl.replace(/\/$/, '')}/api/appointments`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
@@ -243,9 +253,8 @@ async function main(argv = process.argv.slice(2)) {
   const cli = process.env.GMAIL_CLI || DEFAULT_GMAIL_CLI;
   const statePath = resolvePath(stateFlag || process.env.AMELIA_SYNC_STATE || DEFAULT_STATE);
 
-  if (live && !apiKey) {
-    console.error('ERREUR : --live exige POS_API_KEY dans l’environnement (clé API du POS, Settings → AI & API).');
-    console.error('Sans clé : lancez sans --live (dry-run) ou exportez POS_API_KEY.');
+  if (live && !apiKey && !fs.existsSync(process.env.POS_HELPER || DEFAULT_POS_HELPER)) {
+    console.error('ERREUR : --live exige le helper connecteur POS ou POS_API_KEY.');
     return 1;
   }
 

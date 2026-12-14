@@ -75,6 +75,38 @@ function localDay(col) {
 }
 const localToday = () => new Date(Date.now() + tzOffsetMinutes(getSettings().timezone) * 60000).toISOString().slice(0, 10);
 const now = () => new Date().toISOString();
+const isManager = (actor) => ['manager', 'admin'].includes(actor?.role);
+// Invoice dates: a sale redone after midnight (void + reissue) would land
+// on the wrong day in the daily reports, which count revenue by invoice
+// date and money received by payment date. A manager may therefore set
+// an invoice's date to a past shop-local day; invoice and its payments
+// move together so both totals land on that day.
+function validateInvoiceDate(date, actor) {
+  const d = dateOnly(date);
+  if (!isDate(d)) throw new AppError('date must be YYYY-MM-DD');
+  const [y, m, day] = d.split('-').map(Number);
+  const rt = new Date(Date.UTC(y, m - 1, day));
+  if (rt.getUTCFullYear() !== y || rt.getUTCMonth() !== m - 1 || rt.getUTCDate() !== day) throw new AppError('date is not a real calendar date');
+  if (d > localToday()) throw new AppError('Invoice date cannot be in the future');
+  if (d !== localToday() && !isManager(actor)) throw new AppError('Only a manager can set an invoice date other than today', 403);
+  return d;
+}
+// UTC timestamp ('YYYY-MM-DD HH:MM:SS', like CURRENT_TIMESTAMP) for the
+// current shop-local time of day on the given shop-local date.
+function timestampForLocalDate(d) {
+  const tz = getSettings().timezone;
+  const localNow = new Date(Date.now() + tzOffsetMinutes(tz) * 60000);
+  const [y, m, day] = d.split('-').map(Number);
+  const offset = tzOffsetMinutes(tz, new Date(Date.UTC(y, m - 1, day, 12)));
+  const utc = Date.UTC(y, m - 1, day, localNow.getUTCHours(), localNow.getUTCMinutes(), localNow.getUTCSeconds()) - offset * 60000;
+  return new Date(utc).toISOString().slice(0, 19).replace('T', ' ');
+}
+const parseTs = (ts) => Date.parse(String(ts).includes('T') ? ts : String(ts).replace(' ', 'T') + 'Z');
+function localDayOfTs(ts) {
+  const t = parseTs(ts);
+  return new Date(t + tzOffsetMinutes(getSettings().timezone, new Date(t)) * 60000).toISOString().slice(0, 10);
+}
+const shiftTsDays = (ts, days) => new Date(parseTs(ts) + days * 864e5).toISOString().slice(0, 19).replace('T', ' ');
 
 // ---------------------------------------------------------------- settings
 const DEFAULT_SETTINGS = {
@@ -863,7 +895,11 @@ function calcTotals(lines, discount, taxes, opts = {}) {
   const exclTax = money(list.reduce((a, t) => a + money(exclusiveBase * (t.rate / 100)), 0));
   return { subtotal, discount: d, taxes: breakdown, tax, total: money(netSum + exclTax) };
 }
-function createInvoice({ customer_id = null, ticket_id = null, lines = [], discount = 0, notes = '', payments = [], tax_inclusive = false, ticket_tax_inclusive }, actor) {
+function createInvoice({ customer_id = null, ticket_id = null, lines = [], discount = 0, notes = '', payments = [], tax_inclusive = false, ticket_tax_inclusive, date = null }, actor) {
+  // Optional backdating (manager only, never future): the invoice and the
+  // payments taken with it are stamped on that shop-local day.
+  const vDate = date ? validateInvoiceDate(date, actor) : null;
+  const invoiceTs = vDate && vDate !== localToday() ? timestampForLocalDate(vDate) : null;
   const s = getSettings();
   // The POS sells a ticket as one cart line: its TTC box overrides the
   // ticket lines' own flags for this invoice, so the till total and the
@@ -941,8 +977,11 @@ function createInvoice({ customer_id = null, ticket_id = null, lines = [], disco
     // The invoice flag records that at least one line is tax-inclusive,
     // so the note reprints; old invoices keep the flag they were saved with.
     const anyInclusive = norm.some((l) => l.tax_inclusive) ? 1 : 0;
-    const r = run('INSERT INTO invoices (number, customer_id, ticket_id, subtotal, discount, tax, taxes, total, notes, created_by, tax_inclusive) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
-      number, customer_id, ticket_id, totals.subtotal, totals.discount, totals.tax, JSON.stringify(totals.taxes), totals.total, notes, actor?.id || null, anyInclusive);
+    const r = invoiceTs
+      ? run('INSERT INTO invoices (number, customer_id, ticket_id, subtotal, discount, tax, taxes, total, notes, created_by, tax_inclusive, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+        number, customer_id, ticket_id, totals.subtotal, totals.discount, totals.tax, JSON.stringify(totals.taxes), totals.total, notes, actor?.id || null, anyInclusive, invoiceTs)
+      : run('INSERT INTO invoices (number, customer_id, ticket_id, subtotal, discount, tax, taxes, total, notes, created_by, tax_inclusive) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+        number, customer_id, ticket_id, totals.subtotal, totals.discount, totals.tax, JSON.stringify(totals.taxes), totals.total, notes, actor?.id || null, anyInclusive);
     const id = Number(r.lastInsertRowid);
     for (const l of norm) {
       run('INSERT INTO invoice_lines (invoice_id, item_id, description, qty, unit_price, unit_cost, taxable, from_ticket, tax_inclusive) VALUES (?,?,?,?,?,?,?,?,?)',
@@ -975,7 +1014,7 @@ function createInvoice({ customer_id = null, ticket_id = null, lines = [], disco
     for (const p of payments) {
       const bal = money(get('SELECT total - paid AS b FROM invoices WHERE id = ?', id).b);
       if (bal <= 0 && p.amount == null) continue; // already covered (e.g. by a deposit)
-      recordPayment({ invoice_id: id, ...p }, actor);
+      recordPayment({ invoice_id: id, ...p, created_at: invoiceTs || undefined }, actor);
     }
     audit(actor?.name, 'invoice.create', number);
     const inv = getInvoice(id);
@@ -1027,7 +1066,10 @@ function maybeCompleteTicket(ticketId) {
   if (getSettings().closed_statuses.includes(t.status)) return; // already Completed/Cancelled
   setTicketStatus({ ticket_id: t.id, status: 'Completed', notify_customer: false }, null);
 }
-function recordPayment({ invoice_id, method = 'cash', amount, reference = '' }, actor) {
+function recordPayment({ invoice_id, method = 'cash', amount, reference = '', created_at = null }, actor) {
+  // A backdated payment stamp only ever comes from a manager backdating
+  // the whole invoice; never accept one from a plain payment request.
+  if (created_at && !isManager(actor)) throw new AppError('Only a manager can backdate a payment', 403);
   return tx(() => {
     const inv = getInvoice(invoice_id);
     if (inv.status === 'void') throw new AppError('Invoice is void');
@@ -1044,7 +1086,8 @@ function recordPayment({ invoice_id, method = 'cash', amount, reference = '' }, 
       if (!c || c.store_credit < amt - 0.004) throw new AppError('Not enough store credit');
       run('UPDATE customers SET store_credit = store_credit - ? WHERE id = ?', amt, inv.customer_id);
     }
-    run('INSERT INTO payments (invoice_id, method, amount, reference, user_id) VALUES (?,?,?,?,?)', inv.id, method, amt, String(reference || ''), actor?.id || null);
+    if (created_at) run('INSERT INTO payments (invoice_id, method, amount, reference, user_id, created_at) VALUES (?,?,?,?,?,?)', inv.id, method, amt, String(reference || ''), actor?.id || null, created_at);
+    else run('INSERT INTO payments (invoice_id, method, amount, reference, user_id) VALUES (?,?,?,?,?)', inv.id, method, amt, String(reference || ''), actor?.id || null);
     syncPaid(inv.id);
     const after = getInvoice(inv.id);
     if (after.status === 'paid') emit('invoice.paid', { number: after.number, total: after.total, customer: after.customer_name });
@@ -1089,6 +1132,30 @@ function voidInvoice(id, actor) {
     if (inv.ticket_id) addNote({ ticket_id: inv.ticket_id, type: 'system', body: `Invoice ${inv.number} voided${credit ? `; ${credit.toFixed(2)} store credit returned` : ''}${refundDue ? `; ${refundDue.toFixed(2)} paid by cash/card — refund the customer or take it on the new invoice` : ''}` }, actor);
     emit('invoice.voided', { number: inv.number });
     audit(actor?.name, 'invoice.void', inv.number);
+    return getInvoice(inv.id);
+  });
+}
+// Move an invoice to another shop-local day (manager only). The invoice
+// and its payments shift by the same whole days, keeping their times, so
+// revenue (by invoice date) and money received (by payment date) both
+// land on the chosen day. Deposit payments keep their original date:
+// that money really was received the day the deposit was taken.
+function setInvoiceDate(id, date, actor) {
+  if (!isManager(actor)) throw new AppError('Only a manager can change an invoice date', 403);
+  const target = validateInvoiceDate(date, actor);
+  return tx(() => {
+    const inv = getInvoice(id);
+    if (inv.status === 'void') throw new AppError('Invoice is void');
+    const current = localDayOfTs(inv.created_at);
+    const delta = Math.round((Date.parse(target) - Date.parse(current)) / 864e5);
+    if (!delta) return inv;
+    run('UPDATE invoices SET created_at = ? WHERE id = ?', shiftTsDays(inv.created_at, delta), inv.id);
+    for (const p of inv.payments) {
+      if (p.deposit_id) continue;
+      run('UPDATE payments SET created_at = ? WHERE id = ?', shiftTsDays(p.created_at, delta), p.id);
+    }
+    audit(actor?.name, 'invoice.date', { invoice: inv.number, from: current, to: target });
+    if (inv.ticket_id) addNote({ ticket_id: inv.ticket_id, type: 'system', body: `Invoice ${inv.number} date changed from ${current} to ${target}` }, actor);
     return getInvoice(inv.id);
   });
 }
@@ -1356,7 +1423,7 @@ module.exports = {
   listPrices, savePrice, deletePrice, quoteRepair,
   listTickets, getTicket, createTicket, updateTicket, setTicketStatus, addNote, addTicketItem, updateTicketItem, removeTicketItem, publicTicket,
   addDeposit, removeDeposit, ticketTimer, addManualTime, runningTimer, emit, WEBHOOK_EVENTS,
-  createInvoice, getInvoice, listInvoices, recordPayment, voidInvoice, calcTotals,
+  createInvoice, getInvoice, listInvoices, recordPayment, voidInvoice, setInvoiceDate, calcTotals,
   listPOs, getPO, createPO, setPOStatus, receivePO, partsOrderList,
   listAppointments, bookAppointment, updateAppointment, clock, clockStatus,
   report, dashboard, localToday, defaultSupplier,
