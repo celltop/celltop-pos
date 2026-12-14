@@ -1354,6 +1354,86 @@ function report({ from, to } = {}) {
   };
 }
 
+// Daily table: the owner's month sheet, one row per day. Money columns
+// count what was RECEIVED that day by method (same union as the reports:
+// invoice payments on non-void invoices plus ticket deposits not yet
+// applied, by local payment day). The sale-type columns split each
+// payment across its invoice's lines by line value, so Repair +
+// Accessories + Phones + Recharge adds back up to the day's Total (tax
+// and discount ride along proportionally). An unapplied deposit is a
+// repair deposit, so it lands in Repair until it is applied. Card fees
+// are the owner's "Refund/Achat" column: 2.3% of credit taken that day
+// (his terminal's in-person credit rate; debit/Interac carries no %).
+const DAILY_ACCESSORY_CATEGORIES = new Set(['accessoires', 'accessories', 'cases', 'tempered glass']);
+function dailyBucket(line) {
+  const cat = String(line.category || '').trim().toLowerCase();
+  if (line.kind === 'device' || cat === 'devices') return 'phones';
+  if (cat.includes('recharge') || /recharge/i.test(line.description || '')) return 'recharge';
+  if (DAILY_ACCESSORY_CATEGORIES.has(cat)) return 'accessories';
+  return 'repair'; // parts, services, labor, ticket lines, anything uncategorized
+}
+function dailyTable({ month } = {}) {
+  const s = getSettings();
+  const today = localToday();
+  const m = /^\d{4}-(0[1-9]|1[0-2])$/.test(String(month || '')) ? String(month) : today.slice(0, 7);
+  const [y, mo] = m.split('-').map(Number);
+  const nDays = new Date(Date.UTC(y, mo, 0)).getUTCDate();
+  const from = `${m}-01`; const to = `${m}-${String(nDays).padStart(2, '0')}`;
+  const blank = () => ({ cash: 0, debit: 0, credit: 0, other: 0, repair: 0, accessories: 0, phones: 0, recharge: 0 });
+  const rows = new Map();
+  for (let dnum = 1; dnum <= nDays; dnum++) {
+    const date = `${m}-${String(dnum).padStart(2, '0')}`;
+    rows.set(date, { date, weekday: new Date(Date.UTC(y, mo - 1, dnum)).getUTCDay(), ...blank() });
+  }
+  const received = all(`SELECT method, amount, invoice_id, ${localDay('created_at')} AS day FROM (
+      SELECT p.method, p.amount, p.created_at, p.invoice_id FROM payments p JOIN invoices i ON i.id = p.invoice_id WHERE i.status <> 'void'
+      UNION ALL SELECT method, amount, created_at, NULL AS invoice_id FROM ticket_deposits WHERE invoice_id IS NULL)
+    WHERE ${localDay('created_at')} BETWEEN ? AND ?`, from, to);
+  // Line shares per invoice, fetched once for the invoices paid this month.
+  const invIds = [...new Set(received.map((r) => r.invoice_id).filter(Boolean))];
+  const shares = new Map();
+  for (let i = 0; i < invIds.length; i += 50) {
+    const chunk = invIds.slice(i, i + 50);
+    const lines = all(`SELECT l.invoice_id, l.description, l.qty * l.unit_price AS value, it.category, it.kind
+      FROM invoice_lines l LEFT JOIN items it ON it.id = l.item_id
+      WHERE l.invoice_id IN (${chunk.map(() => '?').join(',')})`, ...chunk);
+    for (const l of lines) {
+      if (!shares.has(l.invoice_id)) shares.set(l.invoice_id, { gross: 0, buckets: blank() });
+      const sh = shares.get(l.invoice_id);
+      sh.gross += l.value; sh.buckets[dailyBucket(l)] += l.value;
+    }
+  }
+  for (const r of received) {
+    const row = rows.get(r.day); if (!row) continue;
+    // Legacy 'card' payments predate the debit/credit split; they count
+    // as credit (and carry the credit fee) rather than vanishing.
+    const method = r.method === 'cash' ? 'cash' : r.method === 'debit' ? 'debit'
+      : ['credit', 'card'].includes(r.method) ? 'credit' : 'other';
+    row[method] += r.amount;
+    const sh = r.invoice_id ? shares.get(r.invoice_id) : null;
+    if (sh && sh.gross > 0) {
+      for (const b of ['repair', 'accessories', 'phones', 'recharge']) row[b] += r.amount * (sh.buckets[b] / sh.gross);
+    } else row.repair += r.amount;
+  }
+  const finish = (row) => ({
+    ...row,
+    cash: money(row.cash), debit: money(row.debit), credit: money(row.credit), other: money(row.other),
+    card: money(row.debit + row.credit),
+    total: money(row.cash + row.debit + row.credit + row.other),
+    card_fees: money(row.credit * 0.023),
+    repair: money(row.repair), accessories: money(row.accessories),
+    phones: money(row.phones), recharge: money(row.recharge),
+  });
+  const days = [...rows.values()].map(finish);
+  const totals = finish(days.reduce((a, r) => {
+    for (const k of Object.keys(blank())) a[k] += r[k];
+    return a;
+  }, blank()));
+  const prev = new Date(Date.UTC(y, mo - 2, 1)).toISOString().slice(0, 7);
+  const next = new Date(Date.UTC(y, mo, 1)).toISOString().slice(0, 7);
+  return { month: m, prev, next, today, currency: s.currency, timezone: s.timezone, days, totals };
+}
+
 // Revenue/cost per invoiced repair. Revenue is before tax, after discount.
 const repairRows = () => `SELECT t.id AS ticket_id, t.repair_type, t.assigned_to, i.subtotal - i.discount AS revenue,
        (SELECT COALESCE(SUM(qty * unit_cost),0) FROM invoice_lines WHERE invoice_id = i.id) AS cost
@@ -1437,5 +1517,5 @@ module.exports = {
   createInvoice, getInvoice, listInvoices, recordPayment, voidInvoice, setInvoiceDate, calcTotals,
   listPOs, getPO, createPO, setPOStatus, receivePO, partsOrderList,
   listAppointments, bookAppointment, updateAppointment, clock, clockStatus,
-  report, dashboard, localToday, defaultSupplier,
+  report, dailyTable, dashboard, localToday, defaultSupplier,
 };

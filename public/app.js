@@ -203,14 +203,14 @@ function renderLogin(name) {
 const NAV = [
   ['#/', 'Dashboard', 'tech'], ['#/tickets', 'Tickets', 'tech'], ['#/pos', 'Point of Sale', 'tech'], ['#/customers', 'Customers', 'tech'],
   ['#/invoices', 'Invoices', 'tech'], ['#/appointments', 'Appointments', 'tech'], ['#/inventory', 'Inventory', 'tech'],
-  ['#/prices', 'Repair Prices', 'tech'], ['#/purchase-orders', 'Purchase Orders', 'manager'], ['#/reports', 'Reports', 'manager'], ['#/settings', 'Settings', 'admin'],
+  ['#/prices', 'Repair Prices', 'tech'], ['#/purchase-orders', 'Purchase Orders', 'manager'], ['#/reports', 'Reports', 'manager'], ['#/daily', 'Daily', 'manager'], ['#/settings', 'Settings', 'admin'],
 ];
 const ROUTES = [
   [/^\/$/, pageDashboard], [/^\/tickets$/, pageTickets], [/^\/tickets\/new$/, pageNewTicket], [/^\/tickets\/(\d+)$/, pageTicket],
   [/^\/customers$/, pageCustomers], [/^\/customers\/(\d+)$/, pageCustomer], [/^\/inventory$/, pageInventory], [/^\/inventory\/(\d+)$/, pageItem],
   [/^\/prices$/, pagePrices], [/^\/pos$/, pagePOS], [/^\/invoices$/, pageInvoices], [/^\/invoices\/(\d+)$/, pageInvoice],
   [/^\/purchase-orders$/, pagePOs], [/^\/purchase-orders\/(\d+)$/, pagePO], [/^\/appointments$/, pageAppointments],
-  [/^\/reports$/, pageReports], [/^\/settings(?:\/(\w+))?$/, pageSettings],
+  [/^\/reports$/, pageReports], [/^\/daily$/, pageDaily], [/^\/settings(?:\/(\w+))?$/, pageSettings],
 ];
 window.addEventListener('hashchange', () => ME && route());
 function shell() {
@@ -237,7 +237,7 @@ function drawTimerBadge() {
 }
 async function route() {
   const path = location.hash.replace(/^#/, '').split('?')[0] || '/';
-  const need = [[/^\/settings/, 'admin'], [/^\/reports/, 'manager'], [/^\/purchase-orders/, 'manager']].find(([re]) => re.test(path))?.[1];
+  const need = [[/^\/settings/, 'admin'], [/^\/reports/, 'manager'], [/^\/daily/, 'manager'], [/^\/purchase-orders/, 'manager']].find(([re]) => re.test(path))?.[1];
   const main = shell();
   $('#side').classList.remove('open');
   $$('.side nav a').forEach((a) => a.classList.toggle('on', a.getAttribute('href') === '#' + (path.match(/^\/[\w-]*/)?.[0] || '/')));
@@ -1365,6 +1365,26 @@ async function pageReports(el) {
     <p class="small muted" style="margin-bottom:0">Set commission rates in Settings → Users, and choose profit or revenue as the basis in Settings → Tickets.</p></div>`;
   $('#rf').onsubmit = (e) => { e.preventDefault(); location.hash = '#/reports?' + new URLSearchParams(form(e.target)); };
   $('#csv').onclick = () => { const q2 = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`; const csv = ['day,invoices,revenue', ...r.daily.map((x) => `${x.day},${x.invoices},${Number(x.revenue).toFixed(2)}`), '', 'repair_type,jobs,revenue,parts_cost,profit,margin_pct', ...r.by_repair_type.map((x) => [x.repair_type, x.jobs, x.revenue, x.cost, x.profit, x.margin_pct].map(q2).join(',')), '', 'technician,closed,hours,revenue,profit,commission', ...r.by_technician.map((x) => [x.tech, x.closed, x.hours, x.revenue, x.profit, x.commission].map(q2).join(','))].join('\n'); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); a.download = `sales-${r.from}-${r.to}.csv`; a.click(); };
+}
+
+// Daily: the owner's month sheet, filled in by the POS. One row per day:
+// money received by method, card fees (2.3% of credit), and the day's
+// total split by sale type. Manager only, like Reports.
+async function pageDaily(el) {
+  const q = new URLSearchParams(location.hash.split('?')[1] || '');
+  const r = await GET('/daily?' + q);
+  const monthName = new Date(r.month + '-15T12:00').toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+  const dow = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  const showOther = r.totals.other !== 0;
+  const amt = (n) => (n ? money(n) : '<span class="muted">0.00</span>');
+  const cells = (x) => `<td class="right">${amt(x.cash)}</td><td class="right">${amt(x.card)}</td><td class="right">${amt(x.debit)}</td><td class="right">${amt(x.credit)}</td>${showOther ? `<td class="right">${amt(x.other)}</td>` : ''}<td class="right"><b>${amt(x.total)}</b></td><td class="right">${amt(x.card_fees)}</td><td class="right">${amt(x.repair)}</td><td class="right">${amt(x.accessories)}</td><td class="right">${amt(x.phones)}</td><td class="right">${amt(x.recharge)}</td>`;
+  el.innerHTML = pageTop('Daily', `<div class="row"><a class="btn" href="#/daily?month=${r.prev}">← Prev</a><b>${esc(monthName)}</b><a class="btn" href="#/daily?month=${r.next}">Next →</a></div>`) + `
+  <div class="card"><div class="table-wrap"><table>
+    <tr><th>Date</th><th>Day</th><th class="right">Cash</th><th class="right">Card</th><th class="right">Debit</th><th class="right">Credit</th>${showOther ? '<th class="right">Other</th>' : ''}<th class="right">Total</th><th class="right">Card fees</th><th class="right">Repair</th><th class="right">Accessories</th><th class="right">Phones</th><th class="right">Recharge</th></tr>
+    ${r.days.map((x) => `<tr${x.date === r.today ? ' class="sel"' : ''}><td class="mono">${x.date.slice(8)}/${x.date.slice(5, 7)}/${x.date.slice(0, 4)}</td><td>${dow[x.weekday]}</td>${cells(x)}</tr>`).join('')}
+    <tr class="group"><td colspan="2">Month total</td>${cells(r.totals)}</tr>
+  </table></div>
+  <p class="small muted" style="margin-bottom:0">Money received each day by method (invoice payments plus deposits not yet applied). Card fees = 2.3% of credit. Repair / Accessories / Phones / Recharge split the day's total by what was sold, so they add up to Total.</p></div>`;
 }
 
 // ------------------------------------------------------------------ settings

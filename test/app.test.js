@@ -443,3 +443,36 @@ test('gross profit keeps the tax on cash sales, subtracts it otherwise', async (
   s = await sale(-13, []);
   assert.equal(s.gross_profit, 60);
 });
+
+test('daily table: month rows by payment method and sale type, card fees 2.3% of credit', async () => {
+  // A quiet month four months back, so no other test's sales land in it.
+  const now = new Date(); const base = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 4, 15));
+  const month = base.toISOString().slice(0, 7); const day = `${month}-15`;
+  const mk = async (body) => (await call('POST', '/api/items', body)).body;
+  const part = await mk({ name: 'Daily screen', category: 'PARTS', kind: 'part', price: 100, stock: 5, taxable: 0 });
+  const cover = await mk({ name: 'Daily case', category: 'Cases', kind: 'product', price: 50, stock: 5, taxable: 0 });
+  const phone = await mk({ name: 'Daily phone', category: 'Devices', kind: 'device', brand: 'Apple', model: 'iPhone 12', grade: 'B', serial: 'DAILY-IMEI-1', price: 200, taxable: 0 });
+  const topup = await mk({ name: 'Carte de recharge daily 25', category: 'Carte de recharge', kind: 'service', price: 25, taxable: 0 });
+  const inv = (await call('POST', '/api/invoices', {
+    date: day,
+    lines: [{ item_id: part.id, qty: 1 }, { item_id: cover.id, qty: 1 }, { item_id: phone.id, qty: 1 }, { item_id: topup.id, qty: 1 }],
+    payments: [{ method: 'cash', amount: 200 }, { method: 'debit', amount: 75 }, { method: 'credit', amount: 100 }],
+  })).body;
+  assert.equal(inv.total, 375, JSON.stringify(inv));
+  // A bank-transfer repair sale the same day lands in Other, still in Total.
+  await call('POST', '/api/invoices', { date: day, lines: [{ description: 'Labor', unit_price: 20, taxable: 0 }], payments: [{ method: 'transfer', amount: 20 }] });
+
+  const r = await call('GET', `/api/daily?month=${month}`);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.month, month);
+  assert.equal(r.body.days.length, new Date(Date.UTC(base.getUTCFullYear(), base.getUTCMonth() + 1, 0)).getUTCDate());
+  const row = r.body.days.find((x) => x.date === day);
+  assert.equal(row.cash, 200); assert.equal(row.debit, 75); assert.equal(row.credit, 100);
+  assert.equal(row.card, 175); assert.equal(row.other, 20); assert.equal(row.total, 395);
+  assert.equal(row.card_fees, 2.3); // 2.3% of credit only, debit carries no %
+  assert.equal(row.repair, 120); assert.equal(row.accessories, 50);
+  assert.equal(row.phones, 200); assert.equal(row.recharge, 25);
+  assert.equal(r.body.totals.total, 395); assert.equal(r.body.totals.cash, 200);
+  // Days with no sales are present at zero, like the owner's sheet.
+  assert.equal(r.body.days[0].total, 0);
+});
