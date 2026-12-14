@@ -112,7 +112,7 @@ add('POST', '/appointments', 'tech', (c) => S.bookAppointment(c.body, c.user));
 add('PUT', '/appointments/:id', 'tech', (c) => S.updateAppointment(c.id, c.body));
 
 add('GET', '/reports', 'manager', (c) => S.report(c.query));
-add('GET', '/daily', 'manager', (c) => S.dailyTable(c.query));
+add('GET', '/daily', 'admin', (c) => S.dailyTable(c.query));
 
 // ------------------------------------------------------------------ dispatcher
 const json = (data, status = 200, headers = {}) => new Response(JSON.stringify(data ?? { ok: true }), { status, headers: { 'Content-Type': 'application/json', ...headers } });

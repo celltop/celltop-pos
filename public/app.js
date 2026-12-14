@@ -203,7 +203,7 @@ function renderLogin(name) {
 const NAV = [
   ['#/', 'Dashboard', 'tech'], ['#/tickets', 'Tickets', 'tech'], ['#/pos', 'Point of Sale', 'tech'], ['#/customers', 'Customers', 'tech'],
   ['#/invoices', 'Invoices', 'tech'], ['#/appointments', 'Appointments', 'tech'], ['#/inventory', 'Inventory', 'tech'],
-  ['#/prices', 'Repair Prices', 'tech'], ['#/purchase-orders', 'Purchase Orders', 'manager'], ['#/reports', 'Reports', 'manager'], ['#/daily', 'Daily', 'manager'], ['#/settings', 'Settings', 'admin'],
+  ['#/prices', 'Repair Prices', 'tech'], ['#/purchase-orders', 'Purchase Orders', 'manager'], ['#/reports', 'Reports', 'manager'], ['#/daily', 'Daily', 'admin'], ['#/settings', 'Settings', 'admin'],
 ];
 const ROUTES = [
   [/^\/$/, pageDashboard], [/^\/tickets$/, pageTickets], [/^\/tickets\/new$/, pageNewTicket], [/^\/tickets\/(\d+)$/, pageTicket],
@@ -237,7 +237,7 @@ function drawTimerBadge() {
 }
 async function route() {
   const path = location.hash.replace(/^#/, '').split('?')[0] || '/';
-  const need = [[/^\/settings/, 'admin'], [/^\/reports/, 'manager'], [/^\/daily/, 'manager'], [/^\/purchase-orders/, 'manager']].find(([re]) => re.test(path))?.[1];
+  const need = [[/^\/settings/, 'admin'], [/^\/reports/, 'manager'], [/^\/daily/, 'admin'], [/^\/purchase-orders/, 'manager']].find(([re]) => re.test(path))?.[1];
   const main = shell();
   $('#side').classList.remove('open');
   $$('.side nav a').forEach((a) => a.classList.toggle('on', a.getAttribute('href') === '#' + (path.match(/^\/[\w-]*/)?.[0] || '/')));

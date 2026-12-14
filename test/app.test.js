@@ -475,4 +475,12 @@ test('daily table: month rows by payment method and sale type, card fees 2.3% of
   assert.equal(r.body.totals.total, 395); assert.equal(r.body.totals.cash, 200);
   // Days with no sales are present at zero, like the owner's sheet.
   assert.equal(r.body.days[0].total, 0);
+  // Owner-only: a manager (and a tech) is refused, the admin passes.
+  await call('POST', '/api/users', { name: 'Mgr', email: 'mgr@x.com', password: 'password123', role: 'manager' });
+  await call('POST', '/api/login', { email: 'mgr@x.com', password: 'password123' });
+  assert.equal((await call('GET', `/api/daily?month=${month}`)).status, 403);
+  await call('POST', '/api/login', { email: 'tech@x.com', password: 'password123' });
+  assert.equal((await call('GET', `/api/daily?month=${month}`)).status, 403);
+  await call('POST', '/api/login', { email: 'o@x.com', password: 'password123' });
+  assert.equal((await call('GET', `/api/daily?month=${month}`)).status, 200);
 });
