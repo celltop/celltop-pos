@@ -418,3 +418,28 @@ test('invoice date can be moved to a past day (manager only), reports follow', a
   assert.equal((await call('POST', '/api/invoices', { date: yesterday, lines: [{ description: 'Tech backdate', unit_price: 1, taxable: 0 }] })).status, 403);
   await call('POST', '/api/login', { email: 'o@x.com', password: 'password123' });
 });
+
+test('gross profit keeps the tax on cash sales, subtracts it otherwise', async () => {
+  // TPS 5% + TVQ 9.975% are set by the two-taxes test above: a 100.00
+  // taxable sale totals 114.98 with 14.98 of tax. Part cost 40.
+  const dayStr = (offset) => new Date(Date.now() + offset * 864e5).toLocaleDateString('en-CA', { timeZone: 'America/Toronto' });
+  const repDay = async (d) => (await call('GET', `/api/reports?from=${d}&to=${d}`)).body.sales;
+  const part = (await call('POST', '/api/items', { name: 'Gross profit part', cost: 40, price: 100, stock: 10 })).body;
+  const sale = async (offset, payments) => {
+    const inv = (await call('POST', '/api/invoices', { date: dayStr(offset), lines: [{ item_id: part.id, qty: 1 }], payments })).body;
+    assert.equal(inv.total, 114.98); assert.equal(inv.tax, 14.98);
+    return repDay(dayStr(offset));
+  };
+  // Cash: tax not collected from the customer, so it stays in profit.
+  let s = await sale(-10, [{ method: 'cash' }]);
+  assert.equal(s.revenue, 114.98); assert.equal(s.tax, 14.98); assert.equal(s.gross_profit, 74.98);
+  // Card: tax subtracted as before.
+  s = await sale(-11, [{ method: 'debit' }]);
+  assert.equal(s.gross_profit, 60);
+  // Split 50/50: only the card half of the tax is subtracted.
+  s = await sale(-12, [{ method: 'cash', amount: 57.49 }, { method: 'debit', amount: 57.49 }]);
+  assert.equal(s.gross_profit, 67.49);
+  // Unpaid: treated as non-cash, tax subtracted.
+  s = await sale(-13, []);
+  assert.equal(s.gross_profit, 60);
+});

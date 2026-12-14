@@ -1323,9 +1323,18 @@ function report({ from, to } = {}) {
   const taxes = [...taxByName.entries()].map(([name, amount]) => ({ name, amount })).sort((a, b) => b.amount - a.amount);
   const cogs = get(`SELECT COALESCE(SUM(l.qty * l.unit_cost),0) AS cogs FROM invoice_lines l JOIN invoices i ON i.id = l.invoice_id
                     WHERE i.status <> 'void' AND ${day('i.created_at')} BETWEEN ? AND ?`, f, t).cogs;
+  // Gross profit only: on cash sales the shop often does not collect the
+  // tax from the customer, so subtracting it would understate the real
+  // profit. The cash share of each invoice's tax (cash paid / invoice
+  // total, capped at the full tax; unpaid counts as non-cash) stays in
+  // gross profit. Split payments prorate. Revenue and the tax totals
+  // above are untouched — this changes gross_profit and nothing else.
+  const cashTaxKept = get(`SELECT COALESCE(SUM(i.tax * MIN(COALESCE(p.cash, 0), i.total) / i.total), 0) AS v
+                    FROM invoices i LEFT JOIN (SELECT invoice_id, SUM(amount) AS cash FROM payments WHERE method = 'cash' GROUP BY invoice_id) p ON p.invoice_id = i.id
+                    WHERE i.status <> 'void' AND i.total > 0 AND ${day('i.created_at')} BETWEEN ? AND ?`, f, t).v;
   return {
     from: f, to: t, currency: s.currency, timezone: s.timezone,
-    sales: { ...sales, revenue: money(sales.revenue), received: receivedBetween(f, t), tax: money(sales.tax), taxes, outstanding: money(sales.outstanding), cogs: money(cogs), gross_profit: money(sales.revenue - sales.tax - cogs) },
+    sales: { ...sales, revenue: money(sales.revenue), received: receivedBetween(f, t), tax: money(sales.tax), taxes, outstanding: money(sales.outstanding), cogs: money(cogs), gross_profit: money(sales.revenue - sales.tax + cashTaxKept - cogs) },
     daily: all(`SELECT ${day('created_at')} AS day, ROUND(SUM(total),2) AS revenue, COUNT(*) AS invoices FROM invoices WHERE ${inv} GROUP BY day ORDER BY day`, f, t),
     payments_by_method: all(`SELECT method, ROUND(SUM(amount),2) AS amount FROM (${RECEIVED_SQL})
       WHERE ${day('created_at')} BETWEEN ? AND ? GROUP BY method`, f, t),
