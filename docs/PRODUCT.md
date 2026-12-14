@@ -112,7 +112,7 @@ A Cloudflare install is a copy in the shop's GitHub account. It does **not** upd
 - Daily sales, payments by method, top devices, top sellers.
 - **Profit by repair type:** jobs, revenue, parts cost, profit, profit per job, margin. A ticket with several repair types splits its revenue, parts cost and profit evenly between them (leftover cents to the first types), so the rows add up to the real total instead of counting the same profit once per type; it still counts as one job under each type, so the jobs column can total more than the number of tickets. Tickets with no type land under "Unspecified".
 - **Technicians:** tickets closed, hours logged, revenue, profit, revenue per hour, commission.
-- Any date range, in the shop's time zone. CSV export.
+- Any date range, in the shop's time zone; opens on today only by default. CSV export.
 
 ### Team
 - Unlimited users. Roles:

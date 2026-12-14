@@ -387,6 +387,9 @@ test('invoice date can be moved to a past day (manager only), reports follow', a
   const dayStr = (offset) => new Date(Date.now() + offset * 864e5).toLocaleDateString('en-CA', { timeZone: 'America/Toronto' });
   const today = dayStr(0); const yesterday = dayStr(-1); const tomorrow = dayStr(1);
   const repDay = async (d) => (await call('GET', `/api/reports?from=${d}&to=${d}`)).body.sales;
+  // Reports open on today only, not the last month.
+  const repDefault = (await call('GET', '/api/reports')).body;
+  assert.equal(repDefault.from, today); assert.equal(repDefault.to, today);
   const beforeToday = await repDay(today); const beforeYday = await repDay(yesterday);
   // A sale rung up today, paid in full.
   const inv = (await call('POST', '/api/invoices', { lines: [{ description: 'Backdate test', unit_price: 100, taxable: 0 }], payments: [{ method: 'cash', amount: 100 }] })).body;

@@ -1303,7 +1303,9 @@ function report({ from, to } = {}) {
   const today = localToday();
   let f = dateOnly(from); let t = dateOnly(to);
   if (!isDate(t)) t = today;
-  if (!isDate(f)) f = new Date(Date.parse(t) - 29 * 864e5).toISOString().slice(0, 10);
+  // Default range is a single day (today): the owner checks the day's
+  // numbers first; wider ranges stay one date-picker change away.
+  if (!isDate(f)) f = t;
   if (f > t) [f, t] = [t, f];
   const day = localDay;
   const inv = `status <> 'void' AND ${day('created_at')} BETWEEN ? AND ?`;
