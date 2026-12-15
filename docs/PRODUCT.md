@@ -108,6 +108,7 @@ A Cloudflare install is a copy in the shop's GitHub account. It does **not** upd
 - **Amelia sync (included script, `scripts/amelia-sync.js`):** reads the shop's Amelia booking notification emails from Gmail and creates the matching appointment in the POS (`POST /appointments`, source `amelia`). One-way only (website → POS); it skips duplicates and only syncs approved bookings. Needs a POS API key in `POS_API_KEY`; run it on a schedule (e.g. every 30 minutes) — it does not run inside the app.
 
 ### Reports
+- **Admin only** — the owner's numbers; managers and techs get no menu entry, the page refuses them, and the API (which also feeds the CSV export) returns 403.
 - Revenue, money received (invoice payments plus ticket deposits not yet applied — a deposit is not revenue until the repair is invoiced, so the two differ on any day a deposit is taken; the dashboard shows both for today), gross profit, tax collected, cost of goods, outstanding balances, deposits held, inventory value. Gross profit is revenue minus tax minus cost of goods, except that the cash-paid share of an invoice's tax is not subtracted (cash sales often don't collect the tax from the customer); split payments prorate, unpaid invoices subtract the full tax. Revenue and tax-collected figures are unaffected.
 - Daily sales, payments by method, top devices, top sellers.
 - **Profit by repair type:** jobs, revenue, parts cost, profit, profit per job, margin. A ticket with several repair types splits its revenue, parts cost and profit evenly between them (leftover cents to the first types), so the rows add up to the real total instead of counting the same profit once per type; it still counts as one job under each type, so the jobs column can total more than the number of tickets. Tickets with no type land under "Unspecified".
@@ -118,8 +119,8 @@ A Cloudflare install is a copy in the shop's GitHub account. It does **not** upd
 ### Team
 - Unlimited users. Roles:
   - **tech:** tickets, customers, POS, appointments.
-  - **manager:** adds inventory, purchasing, reports, voids, store credit.
-  - **admin:** adds settings, users, API keys, webhooks.
+  - **manager:** adds inventory, purchasing, voids, store credit.
+  - **admin:** adds reports, the Daily page, settings, users, API keys, webhooks.
 - Commission % per technician, based on profit or on revenue.
 - Clock in / clock out.
 
@@ -141,7 +142,7 @@ OpenRepairPOS includes an MCP server, the standard way AI assistants connect to 
 
 **Limits:**
 - The shop must be online over HTTPS. Cloudflare installs are.
-- API keys act with **manager** rights. Shops should create one key per assistant and revoke unused keys.
+- API keys act with **manager** rights. Shops should create one key per assistant and revoke unused keys. Keys are created and listed by admins only, so the MCP `shop_report` tool (revenue/profit) is reachable only with a key the owner issued — managers and techs cannot get one on their own, even though the Reports page itself is admin-only.
 - Assistants ask for confirmation before making changes.
 - Device passcodes are never sent to the AI assistant. Internal notes are (they're staff data, and the assistant acts as staff).
 

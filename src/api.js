@@ -111,7 +111,7 @@ add('GET', '/appointments', 'tech', (c) => S.listAppointments(c.query));
 add('POST', '/appointments', 'tech', (c) => S.bookAppointment(c.body, c.user));
 add('PUT', '/appointments/:id', 'tech', (c) => S.updateAppointment(c.id, c.body));
 
-add('GET', '/reports', 'manager', (c) => S.report(c.query));
+add('GET', '/reports', 'admin', (c) => S.report(c.query));
 add('GET', '/daily', 'admin', (c) => S.dailyTable(c.query));
 
 // ------------------------------------------------------------------ dispatcher
