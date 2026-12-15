@@ -523,4 +523,11 @@ test('daily table: month rows by payment method and sale type, card fees 2.3% of
   await call('POST', '/api/login', { email: 'o@x.com', password: 'password123' });
   assert.equal((await call('GET', `/api/daily?month=${month}`)).status, 200);
   assert.equal((await call('GET', '/api/reports')).status, 200);
+  // The month sheet scrolls in its own box with the header row pinned, so
+  // the column names stay visible 31 rows down (and across, horizontally).
+  const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.css'), 'utf8');
+  const js = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
+  assert.match(js, /table-wrap daily-wrap"><table class="daily-table">/);
+  assert.match(css, /\.daily-wrap\s*\{[^}]*overflow:\s*auto/);
+  assert.match(css, /\.daily-table th\s*\{[^}]*position:\s*sticky;[^}]*top:\s*0;[^}]*background:\s*var\(--panel\)/);
 });
