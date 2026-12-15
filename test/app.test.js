@@ -444,7 +444,7 @@ test('gross profit keeps the tax on cash sales, subtracts it otherwise', async (
   assert.equal(s.gross_profit, 60);
 });
 
-test('daily table: month rows by payment method and sale type, card fees 2.3% of credit', async () => {
+test('daily table: month rows by payment method and sale type, card fees 2.3% of credit + 10c per debit', async () => {
   // A quiet month four months back, so no other test's sales land in it.
   const now = new Date(); const base = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 4, 15));
   const month = base.toISOString().slice(0, 7); const day = `${month}-15`;
@@ -456,7 +456,7 @@ test('daily table: month rows by payment method and sale type, card fees 2.3% of
   const inv = (await call('POST', '/api/invoices', {
     date: day,
     lines: [{ item_id: part.id, qty: 1 }, { item_id: cover.id, qty: 1 }, { item_id: phone.id, qty: 1 }, { item_id: topup.id, qty: 1 }],
-    payments: [{ method: 'cash', amount: 200 }, { method: 'debit', amount: 75 }, { method: 'credit', amount: 100 }],
+    payments: [{ method: 'cash', amount: 200 }, { method: 'debit', amount: 25 }, { method: 'debit', amount: 25 }, { method: 'debit', amount: 25 }, { method: 'credit', amount: 100 }],
   })).body;
   assert.equal(inv.total, 375, JSON.stringify(inv));
   // A bank-transfer repair sale the same day lands in Other, still in Total.
@@ -469,10 +469,12 @@ test('daily table: month rows by payment method and sale type, card fees 2.3% of
   const row = r.body.days.find((x) => x.date === day);
   assert.equal(row.cash, 200); assert.equal(row.debit, 75); assert.equal(row.credit, 100);
   assert.equal(row.card, 175); assert.equal(row.other, 20); assert.equal(row.total, 395);
-  assert.equal(row.card_fees, 2.3); // 2.3% of credit only, debit carries no %
+  assert.equal(row.debit_tx, 3);
+  assert.equal(row.card_fees, 2.6); // 2.3% of 100 credit + 3 debit transactions x $0.10
   assert.equal(row.repair, 120); assert.equal(row.accessories, 50);
   assert.equal(row.phones, 200); assert.equal(row.recharge, 25);
   assert.equal(r.body.totals.total, 395); assert.equal(r.body.totals.cash, 200);
+  assert.equal(r.body.totals.card_fees, 2.6); assert.equal(r.body.totals.debit_tx, 3);
   // Days with no sales are present at zero, like the owner's sheet.
   assert.equal(r.body.days[0].total, 0);
   // Owner-only: a manager (and a tech) is refused, the admin passes.

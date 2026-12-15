@@ -1368,7 +1368,7 @@ async function pageReports(el) {
 }
 
 // Daily: the owner's month sheet, filled in by the POS. One row per day:
-// money received by method, card fees (2.3% of credit), and the day's
+// money received by method, card fees (2.3% of credit + 10c per debit), and the day's
 // total split by sale type. Admin only, like Reports — the owner's numbers.
 async function pageDaily(el) {
   const q = new URLSearchParams(location.hash.split('?')[1] || '');
@@ -1384,7 +1384,7 @@ async function pageDaily(el) {
     ${r.days.map((x) => `<tr${x.date === r.today ? ' class="sel"' : ''}><td class="mono">${x.date.slice(8)}/${x.date.slice(5, 7)}/${x.date.slice(0, 4)}</td><td>${dow[x.weekday]}</td>${cells(x)}</tr>`).join('')}
     <tr class="group"><td colspan="2">Month total</td>${cells(r.totals)}</tr>
   </table></div>
-  <p class="small muted" style="margin-bottom:0">Money received each day by method (invoice payments plus deposits not yet applied). Card fees = 2.3% of credit. Repair / Accessories / Phones / Recharge split the day's total by what was sold, so they add up to Total.</p></div>`;
+  <p class="small muted" style="margin-bottom:0">Money received each day by method (invoice payments plus deposits not yet applied). Card fees = 2.3% of credit + $0.10 per debit transaction. Repair / Accessories / Phones / Recharge split the day's total by what was sold, so they add up to Total.</p></div>`;
 }
 
 // ------------------------------------------------------------------ settings

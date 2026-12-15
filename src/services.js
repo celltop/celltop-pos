@@ -1363,7 +1363,8 @@ function report({ from, to } = {}) {
 // and discount ride along proportionally). An unapplied deposit is a
 // repair deposit, so it lands in Repair until it is applied. Card fees
 // are the owner's "Refund/Achat" column: 2.3% of credit taken that day
-// (his terminal's in-person credit rate; debit/Interac carries no %).
+// plus $0.10 per debit transaction (his terminal's in-person rates:
+// credit is a %, Interac debit is a flat 10 cents a transaction).
 const DAILY_ACCESSORY_CATEGORIES = new Set(['accessoires', 'accessories', 'cases', 'tempered glass']);
 function dailyBucket(line) {
   const cat = String(line.category || '').trim().toLowerCase();
@@ -1379,7 +1380,7 @@ function dailyTable({ month } = {}) {
   const [y, mo] = m.split('-').map(Number);
   const nDays = new Date(Date.UTC(y, mo, 0)).getUTCDate();
   const from = `${m}-01`; const to = `${m}-${String(nDays).padStart(2, '0')}`;
-  const blank = () => ({ cash: 0, debit: 0, credit: 0, other: 0, repair: 0, accessories: 0, phones: 0, recharge: 0 });
+  const blank = () => ({ cash: 0, debit: 0, credit: 0, other: 0, debit_tx: 0, repair: 0, accessories: 0, phones: 0, recharge: 0 });
   const rows = new Map();
   for (let dnum = 1; dnum <= nDays; dnum++) {
     const date = `${m}-${String(dnum).padStart(2, '0')}`;
@@ -1410,6 +1411,7 @@ function dailyTable({ month } = {}) {
     const method = r.method === 'cash' ? 'cash' : r.method === 'debit' ? 'debit'
       : ['credit', 'card'].includes(r.method) ? 'credit' : 'other';
     row[method] += r.amount;
+    if (method === 'debit') row.debit_tx += 1; // flat 10-cent Interac fee per transaction
     const sh = r.invoice_id ? shares.get(r.invoice_id) : null;
     if (sh && sh.gross > 0) {
       for (const b of ['repair', 'accessories', 'phones', 'recharge']) row[b] += r.amount * (sh.buckets[b] / sh.gross);
@@ -1420,7 +1422,7 @@ function dailyTable({ month } = {}) {
     cash: money(row.cash), debit: money(row.debit), credit: money(row.credit), other: money(row.other),
     card: money(row.debit + row.credit),
     total: money(row.cash + row.debit + row.credit + row.other),
-    card_fees: money(row.credit * 0.023),
+    card_fees: money(row.credit * 0.023 + row.debit_tx * 0.10),
     repair: money(row.repair), accessories: money(row.accessories),
     phones: money(row.phones), recharge: money(row.recharge),
   });
