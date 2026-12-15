@@ -15,6 +15,69 @@ const localDate = (d = new Date(), addDays = 0) => { const x = new Date(d); x.se
 const today = () => localDate();
 const isRole = (r) => ({ tech: 1, manager: 2, admin: 3 }[ME?.role] >= { tech: 1, manager: 2, admin: 3 }[r]);
 
+// Canonical model catalog for the item form's model chips, copied from
+// the website plugin's model list (230 models, official names). The
+// till does NOT use this list — it keeps deriving its buttons from the
+// items themselves. Only the item form reads it, so a model is picked
+// from the catalog instead of being typed freehand.
+const MODEL_CATALOG = {
+  Apple: [
+    'MacBook Air 13 2020', 'MacBook Air 13 M3', 'MacBook Air 13 M4', 'MacBook Air 15 M3',
+    'MacBook Air 15 M4', 'MacBook Air M1', 'MacBook Air M2', 'MacBook Pro 13 M1', 'MacBook Pro 13 M2',
+    'MacBook Pro 14 M3', 'MacBook Pro 14 M4', 'MacBook Pro 16 M4', 'iPad 10', 'iPad 2025', 'iPad 5',
+    'iPad 6', 'iPad 7', 'iPad 8', 'iPad 9', 'iPad Air 11 2024', 'iPad Air 3', 'iPad Air 4', 'iPad Air 5',
+    'iPad Mini 1', 'iPad Mini 2', 'iPad Mini 2024', 'iPad Mini 3', 'iPad Mini 4', 'iPad Mini 5',
+    'iPad Mini 6', 'iPad Pro 11 2024', 'iPad Pro 12.9 2022', 'iPhone 11', 'iPhone 11 Pro',
+    'iPhone 11 Pro Max', 'iPhone 12', 'iPhone 12 Mini', 'iPhone 12 Pro', 'iPhone 12 Pro Max', 'iPhone 13',
+    'iPhone 13 Mini', 'iPhone 13 Pro', 'iPhone 13 Pro Max', 'iPhone 14', 'iPhone 14 Plus', 'iPhone 14 Pro',
+    'iPhone 14 Pro Max', 'iPhone 15', 'iPhone 15 Plus', 'iPhone 15 Pro', 'iPhone 15 Pro Max', 'iPhone 16',
+    'iPhone 16 Plus', 'iPhone 16 Pro', 'iPhone 16 Pro Max', 'iPhone 16e', 'iPhone 17', 'iPhone 17 Pro',
+    'iPhone 17 Pro Max', 'iPhone 5', 'iPhone 5C', 'iPhone 5S', 'iPhone 6', 'iPhone 6 Plus', 'iPhone 6S',
+    'iPhone 6S Plus', 'iPhone 7', 'iPhone 7 Plus', 'iPhone 8', 'iPhone 8 Plus', 'iPhone Air', 'iPhone SE',
+    'iPhone SE 2016', 'iPhone SE 2020', 'iPhone SE 3 2022', 'iPhone X', 'iPhone XR', 'iPhone XS',
+    'iPhone XS Max',
+  ],
+  Samsung: [
+    'Galaxy A03', 'Galaxy A03 Core', 'Galaxy A03s', 'Galaxy A04', 'Galaxy A04e', 'Galaxy A04s', 'Galaxy A06',
+    'Galaxy A10', 'Galaxy A10e', 'Galaxy A10s', 'Galaxy A11', 'Galaxy A12', 'Galaxy A13', 'Galaxy A13 5G',
+    'Galaxy A14 5G', 'Galaxy A15', 'Galaxy A16', 'Galaxy A20', 'Galaxy A21s', 'Galaxy A25', 'Galaxy A30',
+    'Galaxy A32', 'Galaxy A33', 'Galaxy A34', 'Galaxy A35', 'Galaxy A50', 'Galaxy A51', 'Galaxy A52',
+    'Galaxy A53', 'Galaxy A54', 'Galaxy A55', 'Galaxy A70', 'Galaxy A71', 'Galaxy A73', 'Galaxy M54',
+    'Galaxy Note 10', 'Galaxy Note 10 Plus', 'Galaxy Note 20', 'Galaxy Note 20 Ultra', 'Galaxy Note 8',
+    'Galaxy Note5', 'Galaxy Note9', 'Galaxy Note9 Plus', 'Galaxy S10', 'Galaxy S10 5G', 'Galaxy S10 Plus',
+    'Galaxy S10e', 'Galaxy S20', 'Galaxy S20 FE', 'Galaxy S20 Plus', 'Galaxy S20 Ultra', 'Galaxy S21',
+    'Galaxy S21 FE 5G', 'Galaxy S21 Plus', 'Galaxy S21 Ultra', 'Galaxy S22', 'Galaxy S22 Plus',
+    'Galaxy S22 Ultra', 'Galaxy S23', 'Galaxy S23 FE', 'Galaxy S23 Plus', 'Galaxy S23 Ultra', 'Galaxy S24',
+    'Galaxy S24 FE', 'Galaxy S24 Plus', 'Galaxy S24 Ultra', 'Galaxy S25', 'Galaxy S25 Edge',
+    'Galaxy S25 Plus', 'Galaxy S25 Ultra', 'Galaxy S6', 'Galaxy S6 Edge', 'Galaxy S7', 'Galaxy S7 Edge',
+    'Galaxy S8', 'Galaxy S8 Plus', 'Galaxy S9', 'Galaxy S9 Plus', 'Galaxy Tab A7', 'Galaxy Tab A8',
+    'Galaxy Tab A9 Plus', 'Galaxy Tab S10 Plus', 'Galaxy Tab S5e', 'Galaxy Tab S6', 'Galaxy Tab S6 Lite',
+    'Galaxy Tab S7', 'Galaxy Tab S7 Plus', 'Galaxy Tab S8', 'Galaxy Tab S9', 'Galaxy Z Flip4',
+    'Galaxy Z Flip5', 'Galaxy Z Flip6', 'Galaxy Z Fold5', 'Galaxy Z Fold6',
+  ],
+  Google: [
+    'Pixel 10', 'Pixel 10 Pro', 'Pixel 10 Pro XL', 'Pixel 10a', 'Pixel 11', 'Pixel 11 Pro',
+    'Pixel 11 Pro XL', 'Pixel 2', 'Pixel 2 XL', 'Pixel 3', 'Pixel 3 XL', 'Pixel 3a', 'Pixel 3a XL',
+    'Pixel 4', 'Pixel 4 XL', 'Pixel 4a', 'Pixel 6', 'Pixel 6 Pro', 'Pixel 6a', 'Pixel 7', 'Pixel 7 Pro',
+    'Pixel 7a', 'Pixel 8', 'Pixel 8 Pro', 'Pixel 8a', 'Pixel 9', 'Pixel 9 Pro', 'Pixel 9 Pro XL', 'Pixel 9a',
+    'Pixel Fold',
+  ],
+  Motorola: [
+    'Moto Edge 2023', 'Moto Edge 2024', 'Moto G 5G 2023', 'Moto G 5G 2024', 'Moto G Play 2024',
+    'Moto G Power 5G 2023', 'Moto G Power 5G 2024', 'Moto G Stylus 5G 2023', 'Moto G Stylus 5G 2024',
+    'Moto G54', 'Moto G84',
+  ],
+};
+// Short form of a model name, the way cases and tempered glass are filed
+// at the till ("15" for the iPhone 15 case, "S24" for the Galaxy S24
+// one): the brand word drops, the rest stays exactly as catalogued.
+const modelShortForm = (brand, name) => {
+  if (brand === 'Apple') return name.replace(/^iPhone /, '');
+  if (brand === 'Samsung') return name.replace(/^Galaxy /, '');
+  if (brand === 'Google') return name.replace(/^Pixel /, '');
+  return name;
+};
+
 async function api(method, url, body) {
   const r = await fetch('/api' + url, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
   const data = await r.json().catch(() => ({}));
@@ -646,18 +709,44 @@ async function pageInventory(el) {
 }
 async function editItem(i, done) {
   const items = await GET('/items');
-  // Same derivation as the POS (pagePOS): categories, subcategories and
-  // models come only from the items' existing free-text fields — no
-  // category table. In the form, no category chosen means all
-  // subcategories, and no category or subcategory chosen means all
-  // models, so a brand or a model can be reused across categories.
-  const itemCategories = (list) => [...new Set(list.map((x) => (x.category || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
-  const itemSubcategories = (list, category) => [...new Set(list.filter((x) => !category || (x.category || '').trim() === category).map((x) => (x.subcategory || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
-  const itemModels = (list, category, subcategory) => [...new Set(list.filter((x) => (!category || (x.category || '').trim() === category) && (!subcategory || (x.subcategory || '').trim() === subcategory)).flatMap((x) => String(x.model || '').split(',').map((v) => v.trim()).filter(Boolean)))].sort((a, b) => a.localeCompare(b));
-  const m = modal(`<h2>${i ? 'Edit' : 'New'} item</h2><form id="itf"><div class="grid g2">
+  // Category and Subcategory keep the pick-from-a-list gesture (datalist
+  // inputs), but the lists are no longer whatever free text accumulated.
+  // Categories: the shop's cleaned set first, in the fixed order the till
+  // shows (CATEGORY_ORDER), then any other category already in use.
+  // Subcategories: only the chosen category's own list — its guided
+  // values (brands for Cases / Tempered Glass / Phones / Parts, types
+  // for Accessories, carriers for Recharge) plus the subcategories
+  // already used inside that category — never every subcategory mixed
+  // together. Typing a new subcategory still creates it (it then joins
+  // that category's list), and the server reuses an existing spelling
+  // when only the case differs, so no near-duplicates come back.
+  // Models no longer come from the items at all: the chips are the
+  // canonical catalog models for the chosen brand, in the form the
+  // category files them in — full names for Phones / Parts, short forms
+  // ("15", "S24") for Cases and Tempered Glass. A model already on the
+  // item stays shown (and checked) even when the catalog lacks it, so
+  // editing an item never loses its models.
+  const CATEGORY_ORDER = ['Cases', 'Tempered Glass', 'Accessories', 'Phones', 'Parts', 'Recharge', 'Services'];
+  const ITEM_SUBCATEGORIES = { Cases: ['Apple', 'Samsung', 'Google', 'Motorola', 'Autres'], 'Tempered Glass': ['Apple', 'Samsung', 'Google', 'Motorola', 'Autres'], Phones: ['Apple', 'Samsung', 'Google', 'Motorola', 'Autres'], Parts: ['Apple', 'Samsung', 'Google', 'Motorola', 'Dell', 'Autres'], Accessories: ['Cables', 'Chargers', 'Audio', 'Power Banks', 'Car Mounts', 'Misc'], Recharge: ['Lucky Mobile', 'Chatr'], Services: [] };
+  const itemCategories = (list) => {
+    const found = [...new Set(list.map((x) => (x.category || '').trim()).filter(Boolean))];
+    return [...CATEGORY_ORDER.filter((c) => found.includes(c)), ...found.filter((c) => !CATEGORY_ORDER.includes(c)).sort((a, b) => a.localeCompare(b))];
+  };
+  const itemSubcategories = (list, category) => {
+    const out = [...(ITEM_SUBCATEGORIES[category] || [])];
+    const existing = [...new Set(list.filter((x) => (x.category || '').trim() === category).map((x) => (x.subcategory || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+    for (const s of existing) if (!out.some((g) => g.toLowerCase() === s.toLowerCase())) out.push(s);
+    return out;
+  };
+  const itemModels = (category, subcategory) => {
+    const brand = Object.keys(MODEL_CATALOG).find((b) => b.toLowerCase() === String(subcategory || '').trim().toLowerCase());
+    if (!brand) return [];
+    return [...new Set(MODEL_CATALOG[brand].map((n) => (category === 'Cases' || category === 'Tempered Glass' ? modelShortForm(brand, n) : n)))];
+  };
+  const m = modal(`<h2>${i ? 'Edit' : 'New'} item</h2><form id="itf"><p class="small muted" style="margin-top:0">Pick the Category and Subcategory from their lists — a new Subcategory can be typed in to create it. Models are picked from the catalog for the chosen brand.</p><div class="grid g2">
     ${field('Name', inp('name', i?.name, 'required autofocus'))}${field('Type', sel('kind', [['part', 'Part'], ['product', 'Retail product'], ['device', 'Device (unique, serialized)'], ['service', 'Service / labor']], i?.kind || 'part'))}
     ${field('SKU (blank = auto)', inp('sku', i?.sku))}${field('Barcode', inp('barcode', i?.barcode))}
-    ${field('Category', inp('category', i?.category, 'list="itemcats"'))}${field('Subcategory', inp('subcategory', i?.subcategory, 'list="itemsubcats"'))}<div class="field" style="grid-column:1/-1"><label>Models — check every model this item fits</label><input type="hidden" name="model" value="${esc(i?.model || '')}"><div class="row" id="modelchips" style="flex-wrap:wrap"></div><div class="row" style="margin-top:8px"><input id="newmodel" placeholder="Add a model… (e.g. 18)" style="flex:1"><button type="button" class="btn" id="addmodel">Add</button></div></div>${field('Supplier', inp('supplier', i?.supplier ?? (S.p4c_enabled ? 'Parts4Cells' : ''), 'list="sup"'))}
+    ${field('Category', inp('category', i?.category, 'list="itemcats"'))}${field('Subcategory', inp('subcategory', i?.subcategory, 'list="itemsubcats"'))}<div class="field" style="grid-column:1/-1"><label>Models — check every model this item fits</label><input type="hidden" name="model" value="${esc(i?.model || '')}"><div class="row" id="modelchips" style="flex-wrap:wrap"></div></div>${field('Supplier', inp('supplier', i?.supplier ?? (S.p4c_enabled ? 'Parts4Cells' : ''), 'list="sup"'))}
     ${field('Supplier SKU', inp('supplier_sku', i?.supplier_sku))}${field('Low-stock level', inp('min_stock', i?.min_stock ?? 2, 'type="number" step="1"' + (i?.no_low_stock_alert ? ' disabled' : '')))}
     <div class="field"><label>&nbsp;</label><label class="check"><input type="checkbox" name="no_low_stock_alert" ${i?.no_low_stock_alert ? 'checked' : ''}> Don't alert when low on stock</label></div><div class="field"><label>&nbsp;</label><div class="small muted">For products you won't reorder: no low-stock alert, whatever the stock.</div></div>
     ${field('Cost', inp('cost', i?.cost ?? '', 'type="number" step="0.01"'))}${field('Price', inp('price', i?.price ?? '', 'type="number" step="0.01"'))}
@@ -669,37 +758,29 @@ async function editItem(i, done) {
     </div></div>
     </div><datalist id="sup">${S.p4c_enabled ? '<option value="Parts4Cells">' : ''}</datalist><datalist id="itemcats">${itemCategories(items).map((c) => `<option value="${esc(c)}">`).join('')}</datalist><datalist id="itemsubcats">${itemSubcategories(items, (i?.category || '').trim()).map((s) => `<option value="${esc(s)}">`).join('')}</datalist><button class="btn primary">Save</button></form>`);
   // Picking or typing a category refreshes the subcategory suggestions
-  // to that category's brands (all of them when the field is empty) and
-  // the model suggestions to that category's models; picking or typing
-  // a subcategory refreshes the model suggestions to that brand's models.
+  // to that category's own list and redraws the model chips; picking or
+  // typing a subcategory redraws the chips with that brand's models.
   const cat = $('[name=category]', m);
   const sub = $('[name=subcategory]', m);
   // Model chips: the item fits every checked model, so it shows under
   // each of them at the till. No commas to type — the hidden field
-  // keeps the comma list the POS splits on.
+  // keeps the comma list the POS splits on. The chips are the catalog
+  // models for the chosen brand (see itemModels above); models already
+  // on the item are always shown too, so an off-catalog model is kept,
+  // never silently dropped, and there is no free-text way to add one.
   const modelField = $('[name=model]', m);
   let checkedModels = String(i?.model || '').split(',').map((v) => v.trim()).filter(Boolean);
-  let extraModels = [];
   const drawChips = () => {
-    const known = [...new Set([...itemModels(items, cat.value.trim(), sub.value.trim()), ...checkedModels, ...extraModels])];
+    const known = [...new Set([...itemModels(cat.value.trim(), sub.value.trim()), ...checkedModels])];
     const val = (g) => (/^x[rs]?$/i.test(g) ? 10 : /^se$/i.test(g) ? 0 : Number(g) || Number((String(g).match(/\d+/) || [0])[0]) || 0);
     known.sort((a, b) => val(b) - val(a) || a.localeCompare(b));
-    $('#modelchips', m).innerHTML = known.map((v) => `<button type="button" class="btn sm${checkedModels.includes(v) ? ' primary' : ''}" data-chip="${esc(v)}">${checkedModels.includes(v) ? '✓ ' : ''}${esc(v)}</button>`).join('') || '<span class="small muted">No models yet — add one below.</span>';
+    $('#modelchips', m).innerHTML = known.map((v) => `<button type="button" class="btn sm${checkedModels.includes(v) ? ' primary' : ''}" data-chip="${esc(v)}">${checkedModels.includes(v) ? '✓ ' : ''}${esc(v)}</button>`).join('') || '<span class="small muted">Pick a Subcategory (brand) to see its catalog models.</span>';
     $$('[data-chip]', m).forEach((b) => (b.onclick = () => {
       const v = b.dataset.chip;
       checkedModels = checkedModels.includes(v) ? checkedModels.filter((x) => x !== v) : [...checkedModels, v];
       modelField.value = checkedModels.join(',');
       drawChips();
     }));
-  };
-  $('#addmodel', m).onclick = () => {
-    const v = $('#newmodel', m).value.trim();
-    if (!v) return;
-    if (!extraModels.includes(v)) extraModels.push(v);
-    if (!checkedModels.includes(v)) checkedModels.push(v);
-    modelField.value = checkedModels.join(',');
-    $('#newmodel', m).value = '';
-    drawChips();
   };
   drawChips();
   cat.oninput = () => { $('#itemsubcats', m).innerHTML = itemSubcategories(items, cat.value.trim()).map((s) => `<option value="${esc(s)}">`).join(''); drawChips(); };
@@ -957,9 +1038,15 @@ async function pagePrices(el) {
 async function pagePOS(el) {
   const cart = []; let customer = null;
   const items = await GET('/items');
-  // Categories come only from the items' existing free-text `category`
-  // field — no category table or setting: unique non-empty values, sorted.
-  const posCategories = (list) => [...new Set(list.map((i) => (i.category || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  // Categories come only from the items' existing `category` field — no
+  // category table or setting: unique non-empty values, shown in the
+  // shop's fixed order first (the cleaned set, in the order the owner
+  // validated); a category created later simply appends at the end.
+  const CATEGORY_ORDER = ['Cases', 'Tempered Glass', 'Accessories', 'Phones', 'Parts', 'Recharge', 'Services'];
+  const posCategories = (list) => {
+    const found = [...new Set(list.map((i) => (i.category || '').trim()).filter(Boolean))];
+    return [...CATEGORY_ORDER.filter((c) => found.includes(c)), ...found.filter((c) => !CATEGORY_ORDER.includes(c)).sort((a, b) => a.localeCompare(b))];
+  };
   // Subcategories live inside one category (Tempered Glass → Apple,
   // Samsung): same free-text derivation, scoped to that category.
   const posSubcategories = (list, category) => [...new Set(list.filter((i) => (i.category || '').trim() === category).map((i) => (i.subcategory || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));

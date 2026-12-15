@@ -1,6 +1,8 @@
 'use strict';
 // POS category buttons (BATCH-LIST §10): the categories are derived from the
-// items' existing free-text `category` field — no category table or setting.
+// items' existing `category` field — no category table or setting — and
+// shown in the shop's fixed order (the cleaned set first, in the order the
+// owner validated on 2026-12-15; anything created later appends at the end).
 // The filtering logic lives inside pagePOS in public/app.js, so these tests
 // pull the two pure helpers out of it and run them directly (same approach
 // as the 80 mm receipt test in app.test.js), plus static checks that the
@@ -53,7 +55,7 @@ function extractBlockArrow(src, name) {
 
 const posJs = extractFunction(js, 'pagePOS');
 const { posCategories, filterPosItems } = new Function(
-  extractStatement(posJs, 'posCategories') + '\n' + extractBlockArrow(posJs, 'filterPosItems') + '\nreturn { posCategories, filterPosItems };',
+  extractStatement(posJs, 'CATEGORY_ORDER') + '\n' + extractBlockArrow(posJs, 'posCategories') + '\n' + extractBlockArrow(posJs, 'filterPosItems') + '\nreturn { posCategories, filterPosItems };',
 )();
 
 const items = [
@@ -66,13 +68,21 @@ const items = [
   { name: 'Mystery part', sku: '', barcode: '', category: '   ', price: 2 },
 ];
 
-test('posCategories: unique, sorted, no empty category', () => {
-  assert.deepEqual(posCategories(items), ['Cables', 'Cases', 'Téléphone', 'Tempered Glass']); // localeCompare: « Téléphone » (Té…) trie avant « Tempered » (Te…)
+test('posCategories: unique, no empty category, cleaned set first in its fixed order', () => {
+  // The shop's cleaned categories come first in the validated order
+  // (Cases before Tempered Glass); any other category in use appends
+  // after them, alphabetical — a category created later never jumps the
+  // queue.
+  assert.deepEqual(posCategories(items), ['Cases', 'Tempered Glass', 'Cables', 'Téléphone']);
   assert.deepEqual(posCategories([]), []);
   // A single category still yields one button (the row is always rendered).
   assert.deepEqual(posCategories([{ category: 'Cables' }]), ['Cables']);
   // Missing category field behaves like an empty one.
   assert.deepEqual(posCategories([{ name: 'x' }, { category: 'Cables' }]), ['Cables']);
+  // The full cleaned set renders in exactly the validated order,
+  // whatever order the items arrive in.
+  const full = ['Services', 'Parts', 'Recharge', 'Phones', 'Accessories', 'Tempered Glass', 'Cases'].map((category) => ({ category }));
+  assert.deepEqual(posCategories(full), ['Cases', 'Tempered Glass', 'Accessories', 'Phones', 'Parts', 'Recharge', 'Services']);
 });
 
 test('filterPosItems: "All" shows everything, category narrows it', () => {

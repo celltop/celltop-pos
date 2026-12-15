@@ -381,6 +381,34 @@ function saveItem(data, id = null, actor) {
     if (!data.name) throw new AppError('name is required');
     if (!data.kind) data.kind = 'part';
     if (!data.sku) data.sku = 'SKU' + Date.now().toString(36).toUpperCase() + crypto.randomBytes(2).toString('hex').toUpperCase();
+    // Anti-mess guard, creation only (2026-12-15): a category, subcategory
+    // or model can still be created by typing it, but when the value
+    // already exists — trimmed and compared case-insensitively — the
+    // existing spelling is reused instead of filing a near-duplicate next
+    // to it ('cases' lands in 'Cases', 'samsung' under Cases becomes
+    // 'Samsung'). The subcategory is matched inside its category, each
+    // model inside its category + subcategory, the contexts the till
+    // files them under. Edits are never rewritten: an old value on an
+    // existing item stays exactly as it is.
+    const reuseSpelling = (value, rows) => {
+      const v = String(value || '').trim();
+      if (!v) return v;
+      return rows.map((r) => String(r.v || '').trim()).find((x) => x && x.toLowerCase() === v.toLowerCase()) || v;
+    };
+    if ('category' in data) {
+      data.category = reuseSpelling(data.category, all('SELECT DISTINCT category AS v FROM items WHERE active = 1'));
+    }
+    if ('subcategory' in data) {
+      data.subcategory = reuseSpelling(data.subcategory, all('SELECT DISTINCT subcategory AS v FROM items WHERE active = 1 AND TRIM(category) = ?', String(data.category || '').trim()));
+    }
+    if ('model' in data && data.model) {
+      const known = all('SELECT model FROM items WHERE active = 1 AND TRIM(category) = ? AND TRIM(subcategory) = ?', String(data.category || '').trim(), String(data.subcategory || '').trim())
+        .flatMap((r) => String(r.model || '').split(',').map((t) => t.trim()).filter(Boolean));
+      data.model = String(data.model).split(',').map((t) => {
+        const v = t.trim();
+        return known.find((x) => x.toLowerCase() === v.toLowerCase()) || v;
+      }).filter(Boolean).join(',');
+    }
     const r = run(`INSERT INTO items (${f.join(',')}) VALUES (${f.map(() => '?').join(',')})`, ...f.map(val));
     const newId = Number(r.lastInsertRowid);
     if (data.kind === 'device') {

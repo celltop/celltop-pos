@@ -1,16 +1,19 @@
 'use strict';
 // Third level on items (BATCH-LIST §16): category → subcategory (brand)
 // → model. Cases → Apple → iPhone 12, iPhone 15, and the same for any
-// other category (Tempered Glass → Apple → iPhone 15). An item has one
-// category, one brand and one model, all free text like the two levels
-// before — no category table. The POS gains a third row of model buttons
-// under the subcategory row, and the item form gains a Model datalist
-// filtered by the category and subcategory chosen. These tests pull the
-// pure helpers out of pagePOS and editItem in public/app.js and run them
-// directly (same approach as the POS subcategory tests), plus static
-// checks that the rows and fields are wired up, plus an HTTP check that
-// the field survives a round trip. They fail if the helpers, the buttons
-// or the field are missing.
+// other category (Tempered Glass → Apple → iPhone 15). The POS gains a
+// third row of model buttons under the subcategory row, derived from
+// the items themselves — unchanged. The item form's model chips, on the
+// other hand, no longer come from the items' accumulated free text
+// (reworked 2026-12-15): they are the canonical catalog models for the
+// chosen brand, in the form the category files them in — full names for
+// Phones / Parts, short forms for Cases / Tempered Glass — with no
+// free-text way to add a model. These tests pull the pure helpers out
+// of pagePOS and editItem in public/app.js and run them directly (same
+// approach as the POS subcategory tests), plus static checks that the
+// rows and fields are wired up, plus an HTTP check that the field
+// survives a round trip. They fail if the helpers, the buttons or the
+// field are missing.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -66,7 +69,8 @@ const { posModels, filterPosItems } = new Function(
 )();
 const formJs = extractFunction(js, 'editItem');
 const { itemModels } = new Function(
-  extractStatement(formJs, 'itemModels') + '\nreturn { itemModels };',
+  extractStatement(js, 'MODEL_CATALOG') + '\n' + extractBlockArrow(js, 'modelShortForm') + '\n'
+  + extractBlockArrow(formJs, 'itemModels') + '\nreturn { itemModels };',
 )();
 
 const items = [
@@ -99,24 +103,36 @@ test('posModels: scoped to the category and subcategory, unique, newest first, n
   assert.deepEqual(posModels([{ category: 'Cases', subcategory: 'Apple', model: 'iPhone 12' }], 'Cases', 'Apple'), ['iPhone 12']);
 });
 
-test('itemModels: scoped to the chosen category and subcategory', () => {
-  assert.deepEqual(itemModels(items, 'Cases', 'Apple'), ['iPhone 12', 'iPhone 15']);
-  assert.deepEqual(itemModels(items, 'Cases', 'Samsung'), ['Galaxy S24']);
-  assert.deepEqual(itemModels(items, 'Tempered Glass', 'Apple'), ['iPhone 15']);
-  assert.deepEqual(itemModels(items, 'Nope', ''), []);
-  assert.deepEqual(itemModels([], 'Cases', 'Apple'), []);
-  // Missing model field behaves like an empty one.
-  assert.deepEqual(itemModels([{ category: 'Cases', subcategory: 'Apple' }], 'Cases', 'Apple'), []);
-  assert.deepEqual(itemModels([{ category: 'Cases', subcategory: 'Apple', model: 'iPhone 12' }], 'Cases', 'Apple'), ['iPhone 12']);
+test('itemModels: the catalog models for the chosen brand, full names for Phones/Parts', () => {
+  // The source is the fixed catalog (MODEL_CATALOG in public/app.js),
+  // never the items' accumulated values — the fixtures above play no
+  // role here.
+  const apple = itemModels('Phones', 'Apple');
+  assert.ok(apple.includes('iPhone 15'));
+  assert.ok(apple.includes('iPhone 15 Pro Max'));
+  assert.ok(!apple.includes('15')); // no short forms in this context
+  assert.ok(itemModels('Parts', 'Samsung').includes('Galaxy S24'));
+  assert.ok(itemModels('Phones', 'Google').includes('Pixel 9 Pro XL'));
+  // The brand match is case-insensitive, like the form's values are.
+  assert.ok(itemModels('Phones', 'samsung').includes('Galaxy S24'));
 });
 
-test('itemModels: an empty level above means all models below it', () => {
-  // Unlike the POS (where an empty subcategory shows no model row), the
-  // form suggests every existing model until a category and subcategory
-  // are picked, so the owner can reuse a model across brands.
-  assert.deepEqual(itemModels(items, 'Cases', ''), ['Galaxy S24', 'iPhone 12', 'iPhone 15', 'Pixel 8']);
-  assert.deepEqual(itemModels(items, '', 'Apple'), ['iPhone 12', 'iPhone 15']);
-  assert.deepEqual(itemModels(items, '', ''), ['Galaxy S24', 'iPhone 12', 'iPhone 15', 'Pixel 8']);
+test('itemModels: short forms for Cases and Tempered Glass', () => {
+  // The same catalog, filed the way cases and glass are at the till:
+  // the brand word drops ("15", "S24", "9 Pro XL").
+  const apple = itemModels('Cases', 'Apple');
+  assert.ok(apple.includes('15'));
+  assert.ok(apple.includes('15 Pro Max'));
+  assert.ok(!apple.includes('iPhone 15'));
+  assert.ok(itemModels('Tempered Glass', 'Samsung').includes('S24'));
+  assert.ok(itemModels('Cases', 'Google').includes('9 Pro XL'));
+});
+
+test('itemModels: no brand (or a brand outside the catalog) means no chips', () => {
+  assert.deepEqual(itemModels('Cases', ''), []);
+  assert.deepEqual(itemModels('Accessories', 'Audio'), []);
+  assert.deepEqual(itemModels('Cases', 'Autres'), []);
+  assert.deepEqual(itemModels('', ''), []);
 });
 
 test('filterPosItems: model narrows within its subcategory', () => {
@@ -187,9 +203,12 @@ test('item form: Category and Subcategory are datalist inputs, Model is a chips 
   assert.doesNotMatch(formJs, /sel\('category'/);
   assert.doesNotMatch(formJs, /sel\('subcategory'/);
   assert.doesNotMatch(formJs, /sel\('model'/);
-  // The datalists are built from the existing items, with the same
-  // derivation as the POS.
+  // The chips are drawn from the catalog helper for the chosen brand,
+  // and there is no free-text field left to add a model by hand.
   assert.match(formJs, /data-chip=/);
+  assert.match(formJs, /itemModels\(cat\.value\.trim\(\), sub\.value\.trim\(\)\)/);
+  assert.doesNotMatch(formJs, /id="newmodel"/);
+  assert.doesNotMatch(formJs, /id="addmodel"/);
 });
 
 test('item form: changing a level above refreshes the model chips', () => {
