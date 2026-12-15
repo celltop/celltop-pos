@@ -1360,19 +1360,32 @@ function report({ from, to } = {}) {
 // applied, by local payment day). The sale-type columns split each
 // payment across its invoice's lines by line value, so Repair +
 // Accessories + Phones + Recharge adds back up to the day's Total (tax
-// and discount ride along proportionally). An unapplied deposit is a
-// repair deposit, so it lands in Repair until it is applied. Card fees
-// are the owner's "Refund/Achat" column: 2.3% of credit taken that day
-// plus $0.10 per debit transaction (his terminal's in-person rates:
-// credit is a %, Interac debit is a flat 10 cents a transaction).
-const DAILY_ACCESSORY_CATEGORIES = new Set(['accessoires', 'accessories', 'cases', 'tempered glass']);
+// and discount ride along proportionally). The owner's buckets: Phones
+// (devices sold) and Recharge (top-up cards) stand alone, Repair is
+// only what came off a repair ticket (its parts and labor, plus
+// deposits not yet applied), and Accessories is everything else —
+// cases, tempered glass, a part sold on its own, misc services,
+// uncategorized lines. Each bucket also carries its profit, on the
+// same basis as the Reports gross profit: the received amount split
+// across the lines, minus the lines' cost (unit_cost as entered, no
+// tax added on top), minus tax only on the non-cash share (cash keeps
+// its tax, split payments prorate). Cost and tax ride on the payment
+// as a share of the invoice total, so a fully-paid invoice's four
+// profits add back up to that invoice's Reports gross profit. An
+// unapplied deposit counts in Repair sales but earns no profit yet —
+// it is not a sale until invoiced; once applied, its payment keeps
+// the deposit's date and the profit lands then. Card fees are the
+// owner's "Refund/Achat" column: 2.3% of credit taken that day plus
+// $0.10 per debit transaction (his terminal's in-person rates: credit
+// is a %, Interac debit is a flat 10 cents a transaction).
 function dailyBucket(line) {
   const cat = String(line.category || '').trim().toLowerCase();
   if (line.kind === 'device' || cat === 'devices') return 'phones';
   if (cat.includes('recharge') || /recharge/i.test(line.description || '')) return 'recharge';
-  if (DAILY_ACCESSORY_CATEGORIES.has(cat)) return 'accessories';
-  return 'repair'; // parts, services, labor, ticket lines, anything uncategorized
+  if (line.from_ticket) return 'repair';
+  return 'accessories'; // everything that is not a phone, a top-up or a ticket repair
 }
+const DAILY_BUCKETS = ['repair', 'accessories', 'phones', 'recharge'];
 function dailyTable({ month } = {}) {
   const s = getSettings();
   const today = localToday();
@@ -1380,7 +1393,7 @@ function dailyTable({ month } = {}) {
   const [y, mo] = m.split('-').map(Number);
   const nDays = new Date(Date.UTC(y, mo, 0)).getUTCDate();
   const from = `${m}-01`; const to = `${m}-${String(nDays).padStart(2, '0')}`;
-  const blank = () => ({ cash: 0, debit: 0, credit: 0, other: 0, debit_tx: 0, repair: 0, accessories: 0, phones: 0, recharge: 0 });
+  const blank = () => ({ cash: 0, debit: 0, credit: 0, other: 0, debit_tx: 0, repair: 0, accessories: 0, phones: 0, recharge: 0, repair_profit: 0, accessories_profit: 0, phones_profit: 0, recharge_profit: 0 });
   const rows = new Map();
   for (let dnum = 1; dnum <= nDays; dnum++) {
     const date = `${m}-${String(dnum).padStart(2, '0')}`;
@@ -1395,13 +1408,15 @@ function dailyTable({ month } = {}) {
   const shares = new Map();
   for (let i = 0; i < invIds.length; i += 50) {
     const chunk = invIds.slice(i, i + 50);
-    const lines = all(`SELECT l.invoice_id, l.description, l.qty * l.unit_price AS value, it.category, it.kind
-      FROM invoice_lines l LEFT JOIN items it ON it.id = l.item_id
+    const lines = all(`SELECT l.invoice_id, l.description, l.from_ticket, l.qty * l.unit_price AS value,
+        l.qty * l.unit_cost AS cost, i.total AS inv_total, i.tax AS inv_tax, it.category, it.kind
+      FROM invoice_lines l JOIN invoices i ON i.id = l.invoice_id LEFT JOIN items it ON it.id = l.item_id
       WHERE l.invoice_id IN (${chunk.map(() => '?').join(',')})`, ...chunk);
     for (const l of lines) {
-      if (!shares.has(l.invoice_id)) shares.set(l.invoice_id, { gross: 0, buckets: blank() });
+      if (!shares.has(l.invoice_id)) shares.set(l.invoice_id, { gross: 0, total: l.inv_total, tax: l.inv_tax, buckets: blank(), costs: blank() });
       const sh = shares.get(l.invoice_id);
-      sh.gross += l.value; sh.buckets[dailyBucket(l)] += l.value;
+      const b = dailyBucket(l);
+      sh.gross += l.value; sh.buckets[b] += l.value; sh.costs[b] += l.cost;
     }
   }
   for (const r of received) {
@@ -1414,8 +1429,17 @@ function dailyTable({ month } = {}) {
     if (method === 'debit') row.debit_tx += 1; // flat 10-cent Interac fee per transaction
     const sh = r.invoice_id ? shares.get(r.invoice_id) : null;
     if (sh && sh.gross > 0) {
-      for (const b of ['repair', 'accessories', 'phones', 'recharge']) row[b] += r.amount * (sh.buckets[b] / sh.gross);
-    } else row.repair += r.amount;
+      // This payment's share of the invoice: cost and (non-cash) tax
+      // follow it, so the four bucket profits reconcile with the
+      // Reports gross profit once the invoice is paid in full.
+      const paidShare = sh.total > 0 ? r.amount / sh.total : 0;
+      for (const b of DAILY_BUCKETS) {
+        const share = sh.buckets[b] / sh.gross;
+        row[b] += r.amount * share;
+        row[`${b}_profit`] += r.amount * share - sh.costs[b] * paidShare
+          - (method === 'cash' ? 0 : sh.tax * share * paidShare);
+      }
+    } else row.repair += r.amount; // unapplied deposit: a repair sale, no profit until invoiced
   }
   const finish = (row) => ({
     ...row,
@@ -1425,6 +1449,9 @@ function dailyTable({ month } = {}) {
     card_fees: money(row.credit * 0.023 + row.debit_tx * 0.10),
     repair: money(row.repair), accessories: money(row.accessories),
     phones: money(row.phones), recharge: money(row.recharge),
+    repair_profit: money(row.repair_profit), accessories_profit: money(row.accessories_profit),
+    phones_profit: money(row.phones_profit), recharge_profit: money(row.recharge_profit),
+    total_profit: money(row.repair_profit + row.accessories_profit + row.phones_profit + row.recharge_profit),
   });
   const days = [...rows.values()].map(finish);
   const totals = finish(days.reduce((a, r) => {

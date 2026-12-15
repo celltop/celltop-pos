@@ -444,23 +444,35 @@ test('gross profit keeps the tax on cash sales, subtracts it otherwise', async (
   assert.equal(s.gross_profit, 60);
 });
 
-test('daily table: month rows by payment method and sale type, card fees 2.3% of credit + 10c per debit', async () => {
+test('daily table: month rows by payment method and sale type, card fees 2.3% of credit + 10c per debit, profit per category', async () => {
   // A quiet month four months back, so no other test's sales land in it.
   const now = new Date(); const base = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 4, 15));
-  const month = base.toISOString().slice(0, 7); const day = `${month}-15`;
+  const month = base.toISOString().slice(0, 7); const day = `${month}-15`; const day2 = `${month}-16`;
   const mk = async (body) => (await call('POST', '/api/items', body)).body;
-  const part = await mk({ name: 'Daily screen', category: 'PARTS', kind: 'part', price: 100, stock: 5, taxable: 0 });
-  const cover = await mk({ name: 'Daily case', category: 'Cases', kind: 'product', price: 50, stock: 5, taxable: 0 });
-  const phone = await mk({ name: 'Daily phone', category: 'Devices', kind: 'device', brand: 'Apple', model: 'iPhone 12', grade: 'B', serial: 'DAILY-IMEI-1', price: 200, taxable: 0 });
-  const topup = await mk({ name: 'Carte de recharge daily 25', category: 'Carte de recharge', kind: 'service', price: 25, taxable: 0 });
+  const part = await mk({ name: 'Daily screen', category: 'PARTS', kind: 'part', price: 100, cost: 40, stock: 5, taxable: 0 });
+  const cover = await mk({ name: 'Daily case', category: 'Cases', kind: 'product', price: 50, cost: 20, stock: 5, taxable: 0 });
+  const phone = await mk({ name: 'Daily phone', category: 'Devices', kind: 'device', brand: 'Apple', model: 'iPhone 12', grade: 'B', serial: 'DAILY-IMEI-1', price: 200, cost: 120, taxable: 0 });
+  const topup = await mk({ name: 'Carte de recharge daily 25', category: 'Carte de recharge', kind: 'service', price: 25, cost: 24, taxable: 0 });
   const inv = (await call('POST', '/api/invoices', {
     date: day,
     lines: [{ item_id: part.id, qty: 1 }, { item_id: cover.id, qty: 1 }, { item_id: phone.id, qty: 1 }, { item_id: topup.id, qty: 1 }],
     payments: [{ method: 'cash', amount: 200 }, { method: 'debit', amount: 25 }, { method: 'debit', amount: 25 }, { method: 'debit', amount: 25 }, { method: 'credit', amount: 100 }],
   })).body;
   assert.equal(inv.total, 375, JSON.stringify(inv));
-  // A bank-transfer repair sale the same day lands in Other, still in Total.
+  // A bank-transfer sale the same day lands in Other, still in Total.
+  // Off a ticket, even labor is Accessories — Repair is ticket work only.
   await call('POST', '/api/invoices', { date: day, lines: [{ description: 'Labor', unit_price: 20, taxable: 0 }], payments: [{ method: 'transfer', amount: 20 }] });
+  // Next day: a real ticket repair, taxable, split cash/debit. The part
+  // on the ticket is Repair; profit keeps the cash half of the tax.
+  const repairPart = await mk({ name: 'Daily repair screen', category: 'PARTS', kind: 'part', price: 100, cost: 40, stock: 5 });
+  const cust = (await call('POST', '/api/customers', { first_name: 'Daily', phone: '514-555-0100' })).body;
+  const tk = (await call('POST', '/api/tickets', { customer_id: cust.id, brand: 'Apple', model: 'iPhone 13', issue: 'cracked' })).body;
+  await call('POST', `/api/tickets/${tk.id}/items`, { item_id: repairPart.id });
+  const tkInv = (await call('POST', '/api/invoices', {
+    date: day2, ticket_id: tk.id,
+    payments: [{ method: 'cash', amount: 57.49 }, { method: 'debit', amount: 57.49 }],
+  })).body;
+  assert.equal(tkInv.total, 114.98, JSON.stringify(tkInv));
 
   const r = await call('GET', `/api/daily?month=${month}`);
   assert.equal(r.status, 200, JSON.stringify(r.body));
@@ -471,10 +483,32 @@ test('daily table: month rows by payment method and sale type, card fees 2.3% of
   assert.equal(row.card, 175); assert.equal(row.other, 20); assert.equal(row.total, 395);
   assert.equal(row.debit_tx, 3);
   assert.equal(row.card_fees, 2.6); // 2.3% of 100 credit + 3 debit transactions x $0.10
-  assert.equal(row.repair, 120); assert.equal(row.accessories, 50);
+  // Owner's buckets: Phones and Recharge stand alone, Repair is ticket
+  // work only, everything else (the loose part, the case, the labor
+  // line) is Accessories.
+  assert.equal(row.repair, 0); assert.equal(row.accessories, 170);
   assert.equal(row.phones, 200); assert.equal(row.recharge, 25);
-  assert.equal(r.body.totals.total, 395); assert.equal(r.body.totals.cash, 200);
-  assert.equal(r.body.totals.card_fees, 2.6); assert.equal(r.body.totals.debit_tx, 3);
+  // Profit per category = share received minus line cost (no tax here).
+  assert.equal(row.repair_profit, 0);
+  assert.equal(row.accessories_profit, 110); // 170 - (40 + 20 + 0)
+  assert.equal(row.phones_profit, 80); // 200 - 120
+  assert.equal(row.recharge_profit, 1); // 25 - 24
+  assert.equal(row.total_profit, 191);
+  // Total profit reconciles with the Reports gross profit for the day.
+  const rep = (await call('GET', `/api/reports?from=${day}&to=${day}`)).body.sales;
+  assert.equal(row.total_profit, rep.gross_profit);
+  // Ticket day: repair profit 114.98 - 40 cost - half the 14.98 tax
+  // (the debit half; the cash half stays), reconciling with Reports.
+  const row2 = r.body.days.find((x) => x.date === day2);
+  assert.equal(row2.repair, 114.98); assert.equal(row2.accessories, 0);
+  assert.equal(row2.repair_profit, 67.49); assert.equal(row2.total_profit, 67.49);
+  const rep2 = (await call('GET', `/api/reports?from=${day2}&to=${day2}`)).body.sales;
+  assert.equal(row2.total_profit, rep2.gross_profit);
+  assert.equal(r.body.totals.total, 509.98); assert.equal(r.body.totals.cash, 257.49);
+  assert.equal(r.body.totals.card_fees, 2.7); assert.equal(r.body.totals.debit_tx, 4);
+  assert.equal(r.body.totals.total_profit, 258.49); // 191 + 67.49
+  assert.equal(r.body.totals.repair_profit, 67.49);
+  assert.equal(r.body.totals.accessories_profit, 110);
   // Days with no sales are present at zero, like the owner's sheet.
   assert.equal(r.body.days[0].total, 0);
   // Owner-only: a manager (and a tech) is refused, the admin passes.
