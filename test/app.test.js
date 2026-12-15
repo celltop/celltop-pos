@@ -536,4 +536,10 @@ test('daily table: month rows by payment method and sale type, card fees 2.3% of
   assert.match(js, /dc-recharge">Recharge profit<\/th><th class="right dc-detail">Debit<\/th><th class="right dc-detail">Credit<\/th>/);
   assert.match(css, /\.daily-table \.dc-cash \{ --tint:/);
   assert.match(css, /\.daily-table td\[class\*="dc-"\] \{ background: color-mix/);
+  // $300+ profit day: Total and Total profit green, under red, those two
+  // cells only; future/no-sale days and the month row stay neutral.
+  assert.match(js, /x\.total_profit >= 300 \? ' dc-good' : ' dc-bad'/);
+  assert.match(js, /dc-total\$\{verdict\(x, day\)\}/);
+  assert.match(css, /\.daily-table tr td\.dc-good \{ background: color-mix\(in srgb, #2f9e44/);
+  assert.match(css, /\.daily-table tr td\.dc-bad \{ background: color-mix\(in srgb, #e03131/);
 });
