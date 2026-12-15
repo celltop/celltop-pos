@@ -115,11 +115,14 @@ test('filterPosItems: subcategory combines with the text search', () => {
 });
 
 test('pagePOS renders the subcategory row under the category row', () => {
-  // Second row, empty until a category is selected: the buttons are
-  // derived from that category's items, "All" first.
+  // Second level, empty until a category is selected: the entries are
+  // derived from that category's items, "All" first — brand cards with
+  // the official logos for the brand-led categories, plain pills for
+  // the others (Accessories types, Lucky/Chatr carriers, Services).
   assert.match(posJs, /id="subcats"/);
   assert.match(posJs, /activeCategory \? posSubcategories\(items, activeCategory\) : \[\]/);
-  assert.match(posJs, /\['', \.\.\.subs\]\.map\(\(s\) => `<button class="btn\$\{s === activeSubcategory \? ' primary' : ''\}" data-sub=/);
+  assert.match(posJs, /\['', \.\.\.subs\]\.map\(\(s\) => `<button class="pos-brand-card\$\{s === activeSubcategory \? ' sel' : ''\}" data-sub=/);
+  assert.match(posJs, /\['', \.\.\.subs\]\.map\(\(s\) => `<button class="pos-pill\$\{s === activeSubcategory \? ' sel' : ''\}" data-sub=/);
   assert.match(posJs, />\$\{s \? esc\(s\) : 'All'\}<\/button>/);
   // The row is drawn on load (empty: no category selected yet).
   assert.match(posJs, /showCust\(null\); drawSubcats\(\); tiles\(\); draw\(\);/);

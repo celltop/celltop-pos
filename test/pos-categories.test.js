@@ -1,8 +1,12 @@
 'use strict';
-// POS category buttons (BATCH-LIST §10): the categories are derived from the
+// POS category cards (BATCH-LIST §10): the categories are derived from the
 // items' existing `category` field — no category table or setting — and
 // shown in the shop's fixed order (the cleaned set first, in the order the
 // owner validated on 2026-12-15; anything created later appends at the end).
+// Since 2026-12-15 the level-1 controls are visual cards (icon + name +
+// count), the top-up category is 'Lucky/Chatr' (its pre-rename spelling
+// 'Recharge' keeps the same slot), and Parts items never reach the till
+// list at all — parts are used on repair tickets, not sold at the counter.
 // The filtering logic lives inside pagePOS in public/app.js, so these tests
 // pull the two pure helpers out of it and run them directly (same approach
 // as the 80 mm receipt test in app.test.js), plus static checks that the
@@ -80,9 +84,14 @@ test('posCategories: unique, no empty category, cleaned set first in its fixed o
   // Missing category field behaves like an empty one.
   assert.deepEqual(posCategories([{ name: 'x' }, { category: 'Cables' }]), ['Cables']);
   // The full cleaned set renders in exactly the validated order,
-  // whatever order the items arrive in.
+  // whatever order the items arrive in. ('Parts' is not in the till's
+  // order list — the page filters Parts items out before this runs —
+  // so as a bare helper input it appends with the extras.)
   const full = ['Services', 'Parts', 'Recharge', 'Phones', 'Accessories', 'Tempered Glass', 'Cases'].map((category) => ({ category }));
-  assert.deepEqual(posCategories(full), ['Cases', 'Tempered Glass', 'Accessories', 'Phones', 'Parts', 'Recharge', 'Services']);
+  assert.deepEqual(posCategories(full), ['Cases', 'Tempered Glass', 'Accessories', 'Phones', 'Recharge', 'Services', 'Parts']);
+  // The renamed top-up category takes the same slot as 'Recharge'.
+  const renamed = ['Services', 'Lucky/Chatr', 'Phones', 'Accessories', 'Tempered Glass', 'Cases'].map((category) => ({ category }));
+  assert.deepEqual(posCategories(renamed), ['Cases', 'Tempered Glass', 'Accessories', 'Phones', 'Lucky/Chatr', 'Services']);
 });
 
 test('filterPosItems: "All" shows everything, category narrows it', () => {
@@ -109,17 +118,23 @@ test('filterPosItems: items without a category only match "All"', () => {
   assert.deepEqual(filterPosItems(items, 'screw', '').map((i) => i.name), ['Loose screw']);
 });
 
-test('pagePOS renders the category button row above the tiles', () => {
-  // Row sits between the search input and the tiles, built from "All" plus
-  // every derived category — unconditionally, even with a single category.
+test('pagePOS renders the category cards above the tiles', () => {
+  // Card grid sits between the search input and the tiles, built from
+  // "All" plus every derived category — unconditionally, even with a
+  // single category. Each card is icon + name + item count.
   assert.match(posJs, /id="cats"/);
-  assert.match(posJs, /\['', \.\.\.categories\]\.map\(\(c\) => `<button class="btn\$\{c === activeCategory \? ' primary' : ''\}" data-cat=/);
-  assert.match(posJs, />\$\{c \? esc\(c\) : 'All'\}<\/button>/);
-  // Clicking a button selects its category, resets the subcategory (and
+  assert.match(posJs, /\['', \.\.\.categories\]\.map\(\(c\) => `<button class="pos-cat-card\$\{c === activeCategory \? ' sel' : ''\}" data-cat=/);
+  assert.match(posJs, /<span class="pos-cat-name">\$\{c \? esc\(c\) : 'All'\}<\/span>/);
+  assert.match(posJs, /<span class="pos-cat-icon">\$\{catIcon\(c\)\}<\/span>/);
+  assert.match(posJs, /<span class="pos-cat-count">\$\{catCount\(c\)\}<\/span>/);
+  // Parts items are filtered out of the till list before anything
+  // renders: no Parts card, and no part can be searched or scanned in.
+  assert.match(posJs, /const items = \(await GET\('\/items'\)\)\.filter\(\(i\) => \(i\.category \|\| ''\)\.trim\(\) !== 'Parts'\);/);
+  // Clicking a card selects its category, resets the subcategory (and
   // the model, via drawSubcats), marks it active and re-renders the rows
   // and the tiles.
   assert.match(posJs, /activeCategory = b\.dataset\.cat; activeSubcategory = null; drawCats\(\); drawSubcats\(\); tiles\(\);/);
-  assert.match(posJs, /classList\.toggle\('primary', b\.dataset\.cat === activeCategory\)/);
+  assert.match(posJs, /classList\.toggle\('sel', b\.dataset\.cat === activeCategory\)/);
   // The tile list goes through the combined filter, not the old search-only one.
   assert.match(posJs, /filterPosItems\(items, \$\('#q'\)\.value, activeCategory, activeSubcategory, activeModel || ''\)/);
   // "All" is active by default.

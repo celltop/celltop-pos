@@ -1454,11 +1454,12 @@ function report({ from, to } = {}) {
 function dailyBucket(line) {
   const cat = String(line.category || '').trim().toLowerCase();
   // Category names were cleaned up on 2026-12-15 ('Devices' → 'Phones',
-  // 'Carte de recharge' → 'Recharge'): accept both spellings so invoices
-  // sold under the old names keep landing in the same buckets. The
-  // 'recharge' substring check below already matches both top-up names.
+  // 'Carte de recharge' → 'Recharge', then 'Recharge' → 'Lucky/Chatr'):
+  // accept every spelling so invoices sold under an old name keep
+  // landing in the same buckets. The 'recharge' substring check matches
+  // both older top-up names; 'Lucky/Chatr' is matched explicitly.
   if (line.kind === 'device' || cat === 'devices' || cat === 'phones') return 'phones';
-  if (cat.includes('recharge') || /recharge/i.test(line.description || '')) return 'recharge';
+  if (cat.includes('recharge') || cat === 'lucky/chatr' || /recharge/i.test(line.description || '')) return 'recharge';
   if (line.from_ticket) return 'repair';
   return 'accessories'; // everything that is not a phone, a top-up or a ticket repair
 }

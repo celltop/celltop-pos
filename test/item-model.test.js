@@ -171,7 +171,7 @@ test('pagePOS renders the model row under the subcategory row', () => {
   // derived from that subcategory's items, "All" first.
   assert.match(posJs, /id="models"/);
   assert.match(posJs, /activeSubcategory \? posModels\(items, activeCategory, activeSubcategory\) : \[\]/);
-  assert.match(posJs, /\['', \.\.\.models\]\.map\(\(s\) => `<button class="btn\$\{s === activeModel \? ' primary' : ''\}" data-model=/);
+  assert.match(posJs, /\['', \.\.\.models\]\.map\(\(s\) => `<button class="pos-pill\$\{s === activeModel \? ' sel' : ''\}" data-model=/);
   assert.match(posJs, />\$\{s \? esc\(s\) : 'All'\}<\/button>/);
   // The row is drawn on load (empty: no subcategory selected yet).
   assert.match(posJs, /showCust\(null\); drawSubcats\(\); tiles\(\); draw\(\);/);

@@ -101,7 +101,9 @@ test('itemSubcategories: the chosen category\'s guided list plus what it already
   assert.deepEqual(itemSubcategories(items, 'Cases'), ['Apple', 'Samsung', 'Google', 'Motorola', 'Autres', 'LG']);
   // Types for Accessories, the legacy extra in use appends after.
   assert.deepEqual(itemSubcategories(items, 'Accessories'), ['Cables', 'Chargers', 'Audio', 'Power Banks', 'Car Mounts', 'Misc', 'ECOUTEURS']);
-  // Carriers for Recharge.
+  // Carriers for Lucky/Chatr (and for its legacy 'Recharge' spelling,
+  // which keeps the same guided list).
+  assert.deepEqual(itemSubcategories(items, 'Lucky/Chatr'), ['Lucky Mobile', 'Chatr']);
   assert.deepEqual(itemSubcategories(items, 'Recharge'), ['Lucky Mobile', 'Chatr']);
   // No guided list for Services or for a category created on the fly:
   // only what that category already uses.

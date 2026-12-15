@@ -25,7 +25,9 @@ h3 { font-size: 13px; margin: 0 0 6px; color: var(--muted); text-transform: uppe
 .shell { display: grid; grid-template-columns: 220px 1fr; min-height: 100vh; }
 .side { background: var(--panel); border-right: 1px solid var(--line); padding: 16px 10px; position: sticky; top: 0; height: 100vh; overflow: auto; display: flex; flex-direction: column; }
 .logo { display: flex; gap: 8px; align-items: center; font-weight: 700; font-size: 16px; padding: 4px 10px 16px; }
-.logo i { width: 26px; height: 26px; border-radius: 7px; background: var(--brand); display: inline-block; }
+/* The shop's official logo (the same file the website header uses,
+   optimized to a small WebP), at the website's header size. */
+.logo img { height: 30px; width: auto; max-width: 100%; display: block; }
 .side nav a { display: flex; gap: 10px; align-items: center; padding: 8px 10px; border-radius: 8px; color: var(--ink); font-weight: 500; }
 .side nav a:hover { background: var(--bg); text-decoration: none; }
 .side nav a.on { background: var(--brand-soft); color: var(--brand); }
@@ -166,6 +168,42 @@ tr.overdue td:first-child { box-shadow: inset 3px 0 var(--danger); }
 .tile { text-align: left; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px; cursor: pointer; font: inherit; color: var(--ink); }
 .tile:hover { border-color: var(--brand); }
 .tile b { display: block; font-size: 13px; }
+/* Point of sale picker (design validated by the owner on 2026-12-15,
+   from the shop's own preview): category cards with line icons, brand
+   cards with the official gray brand logos, model pills, and a
+   breadcrumb — CellTop red #d92b26 marks the selection, the rest of
+   the app keeps its own colours. The picker panel sits on the page
+   background so the white cards stand out, like the preview. */
+.pos-picker { background: var(--bg); }
+.pos-crumbs { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+.pos-crumb { border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 999px; padding: 6px 13px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.pos-crumb:hover { border-color: #d92b26; color: #d92b26; }
+.pos-crumb.here { background: #d92b26; border-color: #d92b26; color: #fff; cursor: default; }
+.pos-crumb.here:hover { color: #fff; }
+.pos-crumb-sep { color: var(--muted); font-size: 13px; }
+.pos-cats { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 12px; margin-top: 12px; }
+.pos-cat-card { background: var(--panel); border: 2px solid var(--line); border-radius: 16px; padding: 16px 8px 12px; text-align: center; cursor: pointer; font: inherit; color: var(--ink); transition: border-color .18s ease, transform .18s ease, box-shadow .18s ease; }
+.pos-cat-card:hover { transform: translateY(-2px); box-shadow: var(--shadow); }
+.pos-cat-card.sel { border-color: #d92b26; background: color-mix(in srgb, #d92b26 5%, var(--panel)); }
+.pos-cat-icon { height: 54px; display: flex; align-items: center; justify-content: center; color: var(--muted); }
+.pos-cat-icon svg { width: 46px; height: 46px; }
+.pos-cat-card.sel .pos-cat-icon { color: #d92b26; }
+.pos-cat-name { display: block; margin-top: 8px; font-size: 15px; font-weight: 600; }
+.pos-cat-count { display: block; margin-top: 2px; font-size: 12px; color: var(--muted); }
+.pos-brands { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 12px; margin-top: 12px; }
+.pos-brand-card { background: var(--panel); border: 2px solid var(--line); border-radius: 16px; padding: 14px 8px 12px; text-align: center; cursor: pointer; font: inherit; color: var(--ink); transition: border-color .18s ease, transform .18s ease, box-shadow .18s ease; }
+.pos-brand-card:hover { transform: translateY(-2px); box-shadow: var(--shadow); }
+.pos-brand-card.sel { border-color: #d92b26; background: color-mix(in srgb, #d92b26 5%, var(--panel)); }
+.pos-brand-logo { height: 52px; display: flex; align-items: center; justify-content: center; }
+.pos-brand-logo svg { display: block; margin: 0 auto; }
+.pos-wordmark { font-size: 20px; font-weight: 800; color: #8a8a8a; letter-spacing: -.01em; }
+.pos-brand-card.sel .pos-wordmark { color: #d92b26; }
+.pos-brand-count { display: block; margin-top: 6px; font-size: 12px; color: var(--muted); }
+.pos-pills { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 12px; }
+.pos-pill { border: 1.5px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 999px; padding: 8px 16px; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
+.pos-pill:hover { border-color: #d92b26; color: #d92b26; }
+.pos-pill.sel { background: #d92b26; border-color: #d92b26; color: #fff; }
+.pos-pill.sel:hover { color: #fff; }
 .totals td { border: 0; padding: 4px 10px; }
 .totals .grand td { font-size: 18px; font-weight: 700; border-top: 1px solid var(--line); padding-top: 8px; }
 /* POS cart: one article = description on its own line, then price / qty /
