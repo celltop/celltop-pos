@@ -116,9 +116,10 @@ test('flagged item never alerts, unflagged still does, flag persists', async () 
 
 // The migration itself, on a scratch database (Node only — the
 // Cloudflare instance is shared and already migrated): build a current
-// database, rewind it to just before the last migration with a
-// min_stock = -1 workaround row in place, migrate again, and check the
-// row converted to the flag with its level reset to the editor default.
+// database, rewind it to just before the no-low-stock-alert migration
+// (and the on-order migration appended after it) with a min_stock = -1
+// workaround row in place, migrate again, and check the row converted
+// to the flag with its level reset to the editor default.
 test('migration converts the min_stock = -1 workaround to the flag', { skip: !!process.env.TEST_URL }, () => {
   const script = `
     const fs = require('node:fs'); const os = require('node:os'); const path = require('node:path');
@@ -127,8 +128,9 @@ test('migration converts the min_stock = -1 workaround to the flag', { skip: !!p
     setDriver(nodeDriver(path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'orp-mig-')), 't.db')));
     migrate();
     run('ALTER TABLE items DROP COLUMN no_low_stock_alert');
+    run('ALTER TABLE items DROP COLUMN on_order');
     run("INSERT INTO items (name, kind, stock, min_stock) VALUES ('Workaround', 'product', 0, -1), ('Normal', 'product', 0, 4)");
-    run('DELETE FROM _migrations WHERE id = (SELECT MAX(id) FROM _migrations)');
+    run('DELETE FROM _migrations WHERE id IN (SELECT id FROM _migrations ORDER BY id DESC LIMIT 2)');
     migrate();
     console.log(JSON.stringify(all('SELECT name, min_stock, no_low_stock_alert FROM items ORDER BY name')));
   `;

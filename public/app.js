@@ -328,16 +328,21 @@ function bindKanban(reload) {
   });
 }
 
-function customerPicker(container, onPick) {
-  container.innerHTML = `<div class="row"><input class="grow" id="cq" placeholder="Search customer by name or phone…" autocomplete="off"><button type="button" class="btn" id="cnew">+ New customer</button></div><div id="cres"></div>`;
+// Search-as-you-type customer picker: the server caps results (50) and
+// only the first 8 show, so it stays fast with thousands of customers —
+// never load the whole customer list into a dropdown. allowNew is off
+// inside the ticket Edit modal, where the New-customer modal would
+// replace (and lose) the Edit form; create the customer first there.
+function customerPicker(container, onPick, { allowNew = true } = {}) {
+  container.innerHTML = `<div class="row"><input class="grow" id="cq" placeholder="Search customer by name or phone…" autocomplete="off">${allowNew ? '<button type="button" class="btn" id="cnew">+ New customer</button>' : ''}</div><div id="cres"></div>`;
   let t;
   $('#cq', container).oninput = (e) => { clearTimeout(t); t = setTimeout(async () => {
     const q = e.target.value.trim(); if (!q) return ($('#cres', container).innerHTML = '');
     const rows = await GET('/customers?q=' + encodeURIComponent(q));
-    $('#cres', container).innerHTML = rows.length ? `<table>${rows.slice(0, 8).map((c) => `<tr class="click" data-id="${c.id}"><td>${esc(c.first_name)} ${esc(c.last_name)}</td><td>${esc(c.phone)}</td><td class="muted">${esc(c.email)}</td></tr>`).join('')}</table>` : '<div class="muted small" style="padding:8px">No match — create a new customer.</div>';
+    $('#cres', container).innerHTML = rows.length ? `<table>${rows.slice(0, 8).map((c) => `<tr class="click" data-id="${c.id}"><td>${esc(c.first_name)} ${esc(c.last_name)}</td><td>${esc(c.phone)}</td><td class="muted">${esc(c.email)}</td></tr>`).join('')}</table>` : `<div class="muted small" style="padding:8px">No match${allowNew ? ' — create a new customer' : ' — create the customer first (Customers tab), then come back'}.</div>`;
     $$('tr[data-id]', container).forEach((tr) => (tr.onclick = () => onPick(rows.find((c) => c.id == tr.dataset.id))));
   }, 200); };
-  $('#cnew', container).onclick = () => editCustomer(null, onPick, $('#cq', container).value);
+  if ($('#cnew', container)) $('#cnew', container).onclick = () => editCustomer(null, onPick, $('#cq', container).value);
 }
 function editCustomer(c, done, prefill = '') {
   const isPhone = /^[\d\s()+-]+$/.test(prefill);
@@ -491,8 +496,20 @@ async function pageTicket(el, id) {
     $('#pf', m).onsubmit = act(async (e) => { const f = form(e.target); const post_checklist = {}; S.checklist.forEach((c, i) => (post_checklist[c] = f['c' + i])); await PUT('/tickets/' + t.id, { post_checklist }); closeModal(); reload(); });
   };
   $('#edit').onclick = () => {
-    const m = modal(`<h2>Edit device</h2><form id="ef"><div class="grid g2">${field('Brand', inp('brand', t.brand))}${field('Model', inp('model', t.model))}${field('IMEI / Serial', inp('serial', t.serial))}${field('Passcode', inp('passcode', t.passcode))}${field('Estimate', inp('estimate', t.estimate, 'type="number" step="0.01"'))}${field('Priority', sel('priority', ['low', 'normal', 'high', 'urgent'], t.priority))}${customInputs(t.custom)}</div>${field('Repair types (tick all that apply)', repairTypeChecks(ticketRepairTypes(t)))}${field('Issue', `<textarea name="issue">${esc(t.issue)}</textarea>`)}<button class="btn primary">Save</button></form>`);
-    $('#ef', m).onsubmit = act(async (e) => { const f = form(e.target); await PUT('/tickets/' + t.id, { ...f, repair_types: readRepairTypes(e.target), custom: { ...(t.custom || {}), ...readCustom(e.target) } }); closeModal(); reload(); });
+    // The ticket's customer can be corrected here (checked in under the
+    // wrong name, or under a catch-all import customer). Current
+    // customer starts selected; Cancel sends nothing. An invoiced
+    // ticket keeps its customer — the server refuses the change too —
+    // so no Change button there, just the reason.
+    let selectedCustomer = { id: t.customer_id, first_name: t.customer_name, last_name: '', phone: t.customer_phone, email: t.customer_email };
+    const m = modal(`<h2>Edit ticket</h2><form id="ef">${field('Customer', '<div id="ecust"></div>')}<div class="grid g2">${field('Brand', inp('brand', t.brand))}${field('Model', inp('model', t.model))}${field('IMEI / Serial', inp('serial', t.serial))}${field('Passcode', inp('passcode', t.passcode))}${field('Estimate', inp('estimate', t.estimate, 'type="number" step="0.01"'))}${field('Priority', sel('priority', ['low', 'normal', 'high', 'urgent'], t.priority))}${customInputs(t.custom)}</div>${field('Repair types (tick all that apply)', repairTypeChecks(ticketRepairTypes(t)))}${field('Issue', `<textarea name="issue">${esc(t.issue)}</textarea>`)}<div class="row"><button class="btn primary">Save</button><button type="button" class="btn" data-action="close-modal">Cancel</button></div></form>`);
+    const showEditCustomer = (c) => {
+      selectedCustomer = c;
+      $('#ecust', m).innerHTML = `<div class="row" style="justify-content:space-between"><div><b>${esc(c.first_name)} ${esc(c.last_name)}</b><div class="muted small">${esc(c.phone)} ${esc(c.email)}</div>${t.invoice_id ? '<div class="muted small">Ticket already invoiced — void the invoice first to change the customer.</div>' : ''}</div>${t.invoice_id ? '' : '<button type="button" class="btn sm" id="echg">Change</button>'}</div>`;
+      if ($('#echg', m)) $('#echg', m).onclick = () => customerPicker($('#ecust', m), showEditCustomer, { allowNew: false });
+    };
+    showEditCustomer(selectedCustomer);
+    $('#ef', m).onsubmit = act(async (e) => { const f = form(e.target); await PUT('/tickets/' + t.id, { ...f, customer_id: selectedCustomer.id, repair_types: readRepairTypes(e.target), custom: { ...(t.custom || {}), ...readCustom(e.target) } }); closeModal(); reload(); });
   };
   if ($('#tstart')) $('#tstart').onclick = act(async () => { await POST(`/tickets/${t.id}/timer/start`); ME.running_timer = { ticket_id: t.id, number: t.number }; drawTimerBadge(); reload(); });
   if ($('#tstop')) $('#tstop').onclick = act(async () => { await POST(`/tickets/${t.id}/timer/stop`); ME.running_timer = null; drawTimerBadge(); reload(); });
@@ -575,21 +592,47 @@ async function pageInventory(el) {
   catSel.innerHTML = [['', 'All categories'], ...invValues(all, 'category').map((c) => [c, c])].map(([v, l]) => `<option value="${esc(v)}"${v === '' ? ' selected' : ''}>${esc(l)}</option>`).join('');
   supSel.innerHTML = [['', 'All suppliers'], ...invValues(all, 'supplier').map((s) => [s, s])].map(([v, l]) => `<option value="${esc(v)}"${v === '' ? ' selected' : ''}>${esc(l)}</option>`).join('');
   const load = async () => {
-    const qs = new URLSearchParams({ q: $('#q').value, kind: $('[name=kind]', el).value, category: catSel.value, supplier: supSel.value, low: $('#low').checked ? '1' : '' });
+    const lowMode = $('#low').checked;
+    const qs = new URLSearchParams({ q: $('#q').value, kind: $('[name=kind]', el).value, category: catSel.value, supplier: supSel.value, low: lowMode ? '1' : '' });
     const rows = await GET('/items?' + qs);
+    // In the Low stock view, managers get the per-item order toggle
+    // (the shop's own labels, kept in French on purpose): off is
+    // "En attente de commande", on is "Commandé". It marks an item as
+    // already ordered so it is not ordered twice; the flag clears
+    // itself server-side when the stock comes back in.
+    const showOrder = lowMode && isRole('manager');
+    const cols = showOrder ? 7 : 6;
     // Rows arrive grouped by category (server order): a header row opens
     // each group, and items with no category file under "Sans catégorie".
     let lastCat = null;
     const body = rows.map((i) => {
       const cat = (i.category || '').trim();
-      const head = cat === lastCat ? '' : `<tr class="group"><td colspan="6">${esc(cat || 'Sans catégorie')}</td></tr>`;
+      const head = cat === lastCat ? '' : `<tr class="group"><td colspan="${cols}">${esc(cat || 'Sans catégorie')}</td></tr>`;
       lastCat = cat;
+      const ord = showOrder ? `<td><span class="ord"><span class="ord-txt">${i.on_order ? 'Commandé' : 'En attente de commande'}</span><button type="button" class="ord-sw${i.on_order ? ' on' : ''}" data-ord="${i.id}" role="switch" aria-checked="${i.on_order ? 'true' : 'false'}" aria-label="Commandé"><span class="ord-knob"></span></button></span></td>` : '';
       return head + `<tr class="click" data-href="#/inventory/${i.id}"><td>${esc(i.name)}<div class="small muted mono">${esc(i.sku)}</div></td><td>${esc(i.category)}</td><td>${esc(i.supplier)}</td><td class="right">${money(i.cost)}</td><td class="right">${money(i.price)}</td>
-      <td class="right">${i.kind === 'service' ? '—' : `<span class="pill ${i.kind !== 'device' && !i.no_low_stock_alert && i.stock <= i.min_stock ? 'bad' : 'ok'}">${i.stock}</span>`}</td></tr>`;
+      <td class="right">${i.kind === 'service' ? '—' : `<span class="pill ${i.kind !== 'device' && !i.no_low_stock_alert && i.stock <= i.min_stock ? 'bad' : 'ok'}">${i.stock}</span>`}</td>${ord}</tr>`;
     }).join('');
-    $('#res').innerHTML = rows.length ? `<div class="table-wrap"><table><tr><th>Item</th><th>Category</th><th>Supplier</th><th class="right">Cost</th><th class="right">Price</th><th class="right">Stock</th></tr>
+    $('#res').innerHTML = rows.length ? `<div class="table-wrap"><table><tr><th>Item</th><th>Category</th><th>Supplier</th><th class="right">Cost</th><th class="right">Price</th><th class="right">Stock</th>${showOrder ? '<th>Order</th>' : ''}</tr>
       ${body}</table></div>` : '<div class="empty">No items.</div>';
     bindRows(el);
+    // The toggle lives inside a clickable row: stop the click so it
+    // flips the order state instead of opening the item page.
+    $$('.ord-sw', el).forEach((b) => {
+      b.onclick = async (e) => {
+        e.stopPropagation();
+        const on = !b.classList.contains('on');
+        b.disabled = true;
+        try {
+          await POST(`/items/${b.dataset.ord}/on-order`, { on_order: on });
+          b.classList.toggle('on', on);
+          b.setAttribute('aria-checked', String(on));
+          const txt = b.closest('.ord')?.querySelector('.ord-txt');
+          if (txt) txt.textContent = on ? 'Commandé' : 'En attente de commande';
+        } catch (err) { toast(err.message || 'Could not save', true); }
+        b.disabled = false;
+      };
+    });
   };
   let t; $('#q').oninput = () => { clearTimeout(t); t = setTimeout(load, 150); };
   $('[name=kind]', el).onchange = load; catSel.onchange = load; supSel.onchange = load; $('#low').onchange = load;

@@ -96,7 +96,10 @@ test('pageInventory sends the category to the server and groups the rows', () =>
   assert.match(invJs, /category: catSel\.value/);
   // A header row opens each group; items with no category file under
   // "Sans catégorie". The header is not clickable (no "click" class).
-  assert.match(invJs, /<tr class="group"><td colspan="6">\$\{esc\(cat \|\| 'Sans catégorie'\)\}<\/td><\/tr>/);
+  // The span follows the column count: 6 normally, 7 when the Low
+  // stock order toggle adds its column (2026-12-15).
+  assert.match(invJs, /<tr class="group"><td colspan="\$\{cols\}">\$\{esc\(cat \|\| 'Sans catégorie'\)\}<\/td><\/tr>/);
+  assert.match(invJs, /const cols = showOrder \? 7 : 6;/);
   // The header only appears when the category changes between rows.
   assert.match(invJs, /const head = cat === lastCat \? '' : /);
   // The group header has its own style, distinct from the data rows.

@@ -184,6 +184,14 @@ const MIGRATIONS = [
   ALTER TABLE items ADD COLUMN no_low_stock_alert INTEGER NOT NULL DEFAULT 0;
   UPDATE items SET no_low_stock_alert = 1, min_stock = 2 WHERE min_stock < 0;
   `,
+  // Per-item "on order" flag for the Low stock list: the shop flips it
+  // once the low item has been ordered, so it is not ordered twice while
+  // the delivery is in transit. It clears itself in adjustStock when
+  // the stock comes back above the low-stock level — the next low cycle
+  // starts un-ordered again.
+  `
+  ALTER TABLE items ADD COLUMN on_order INTEGER NOT NULL DEFAULT 0;
+  `,
 ];
 
 function migrate() {

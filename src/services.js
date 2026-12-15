@@ -340,14 +340,14 @@ function deviceName(data) {
   return extra ? `${base} · ${extra}` : base;
 }
 function saveItem(data, id = null, actor) {
-  const f = ['sku', 'name', 'category', 'subcategory', 'model', 'brand', 'battery_pct', 'grade', 'color', 'storage', 'kind', 'cost', 'price', 'min_stock', 'no_low_stock_alert', 'supplier', 'supplier_sku', 'barcode', 'taxable'];
+  const f = ['sku', 'name', 'category', 'subcategory', 'model', 'brand', 'battery_pct', 'grade', 'color', 'storage', 'kind', 'cost', 'price', 'min_stock', 'no_low_stock_alert', 'on_order', 'supplier', 'supplier_sku', 'barcode', 'taxable'];
   const val = (k) => {
     if (['cost', 'price', 'min_stock'].includes(k)) return Number(data[k]) || 0;
     if (k === 'taxable') return (data[k] === false || data[k] === 0 ? 0 : 1);
     // Boolean-ish, but default off (unlike taxable): the editor checkbox
     // sends true/false, the API may send 1/0, and a CSV import sends the
     // strings '1'/'true'/'yes'. Anything else means alert as usual.
-    if (k === 'no_low_stock_alert') return (data[k] === true || data[k] === 1 || ['1', 'true', 'yes'].includes(String(data[k]).trim().toLowerCase()) ? 1 : 0);
+    if (k === 'no_low_stock_alert' || k === 'on_order') return (data[k] === true || data[k] === 1 || ['1', 'true', 'yes'].includes(String(data[k]).trim().toLowerCase()) ? 1 : 0);
     if (k === 'sku') return (data[k] ? String(data[k]) : null);
     if (k === 'battery_pct') return (data[k] === '' || data[k] == null ? null : Math.round(Number(data[k]) || 0));
     if (k === 'grade') return String(data[k] || '').toUpperCase();
@@ -405,11 +405,30 @@ function adjustStock({ item_id, qty, reason = 'Adjustment', ref = '' }, actor) {
   run('UPDATE items SET stock = stock + ? WHERE id = ?', qty, item_id);
   run('INSERT INTO stock_moves (item_id, qty, reason, ref, user_id) VALUES (?, ?, ?, ?, ?)', item_id, qty, reason, ref, actor?.id || null);
   const after = get('SELECT * FROM items WHERE id = ?', item_id);
+  // Stock back above the alert level ends the order cycle: the "on
+  // order" flag clears itself, whichever path received the stock
+  // (manual adjustment, supplier order import, stock count, a voided
+  // sale putting units back). The next time the item runs low it
+  // starts as not ordered again.
+  if (after.on_order && after.stock > after.min_stock) {
+    run('UPDATE items SET on_order = 0 WHERE id = ?', item_id);
+    after.on_order = 0;
+  }
   // Devices never alert: each one is unique (its own IMEI), so a sold
   // device can never be reordered — it is not low stock, it is gone.
   // Neither do items the shop flagged "don't alert when low".
   if (qty < 0 && item.kind !== 'device' && !item.no_low_stock_alert && item.stock > item.min_stock && after.stock <= after.min_stock) emit('stock.low', { id: after.id, name: after.name, sku: after.sku, supplier_sku: after.supplier_sku, stock: after.stock, min_stock: after.min_stock });
   return after;
+}
+// The Low stock list's order toggle: the shop marks a low item as
+// ordered so nobody orders it a second time while it ships. Only the
+// flag changes here — stock moves stay in adjustStock.
+function setItemOnOrder({ item_id, on_order } = {}, actor) {
+  const item = get('SELECT * FROM items WHERE id = ?', item_id);
+  if (!item) throw notFound('Item');
+  const on = (on_order === true || on_order === 1 || ['1', 'true', 'yes'].includes(String(on_order).trim().toLowerCase())) ? 1 : 0;
+  run('UPDATE items SET on_order = ? WHERE id = ?', on, item.id);
+  return get('SELECT * FROM items WHERE id = ?', item.id);
 }
 // CSV import: all rows or none, with the failing row named.
 function importItems(items, actor) {
@@ -675,8 +694,28 @@ function checkTicketFields(data, existingRepairTypes = []) {
 function updateTicket(id, data, actor) {
   const t = getTicket(id);
   const s = getSettings();
-  const f = ['priority', 'assigned_to', 'due_date', 'device_type', 'brand', 'model', 'serial', 'passcode', 'issue', 'estimate', 'warranty_days', 'pre_checklist', 'post_checklist', 'signature', 'repair_type', 'custom'];
+  const f = ['customer_id', 'priority', 'assigned_to', 'due_date', 'device_type', 'brand', 'model', 'serial', 'passcode', 'issue', 'estimate', 'warranty_days', 'pre_checklist', 'post_checklist', 'signature', 'repair_type', 'custom'];
   checkTicketFields(data, t.repair_types);
+  // Moving a ticket to another customer (e.g. it was checked in under a
+  // catch-all import customer): the new customer must exist, and an
+  // invoiced ticket keeps its customer — the invoice, its payments and
+  // any store credit already granted or spent belong to that customer,
+  // so changing only the ticket would split the money from the repair.
+  // Void the invoice first, exactly like changing parts or labor; the
+  // deposits then return to the ticket and follow it to the new
+  // customer. Sending the current customer_id is always a no-op, so
+  // saving the Edit form on an invoiced ticket still works.
+  let newCustomer = null;
+  if ('customer_id' in data) {
+    const cid = Number(data.customer_id);
+    if (!Number.isInteger(cid) || cid <= 0) throw new AppError('A valid customer_id is required');
+    data.customer_id = cid;
+    if (cid !== t.customer_id) {
+      newCustomer = get('SELECT id, first_name, last_name FROM customers WHERE id = ?', cid);
+      if (!newCustomer) throw notFound('Customer');
+      if (t.invoice_id) throw new AppError('Ticket is already invoiced — void the invoice first to change the customer');
+    }
+  }
   return tx(() => {
     const sets = f.filter((k) => k in data);
     if (sets.length) {
@@ -687,6 +726,12 @@ function updateTicket(id, data, actor) {
     if ('assigned_to' in data && data.assigned_to !== t.assigned_to) {
       const u = data.assigned_to ? get('SELECT name FROM users WHERE id = ?', data.assigned_to) : null;
       addNote({ ticket_id: t.id, type: 'system', body: `Assigned to ${u?.name || 'nobody'}` }, actor);
+    }
+    if (newCustomer) {
+      const from = String(t.customer_name || '').trim() || `#${t.customer_id}`;
+      const to = `${newCustomer.first_name} ${newCustomer.last_name}`.trim() || `#${newCustomer.id}`;
+      addNote({ ticket_id: t.id, type: 'system', body: `Customer changed: ${from} → ${to}` }, actor);
+      audit(actor?.name, 'ticket.customer', { ticket: t.number, from: t.customer_id, to: newCustomer.id });
     }
     if (data.status && data.status !== t.status) setTicketStatus({ ticket_id: t.id, status: data.status }, actor);
     return getTicket(t.id);
@@ -1539,7 +1584,7 @@ module.exports = {
   friendlyError, importItems, importSupplierOrder,
   AppError, getSettings, updateSettings, getTaxes, DEFAULT_SETTINGS, audit,
   searchCustomers, getCustomer, saveCustomer, addStoreCredit,
-  searchItems, getItem, saveItem, deleteItem, adjustStock, stockCount, addSerials,
+  searchItems, getItem, saveItem, deleteItem, adjustStock, setItemOnOrder, stockCount, addSerials,
   listPrices, savePrice, deletePrice, quoteRepair,
   listTickets, getTicket, createTicket, updateTicket, setTicketStatus, addNote, addTicketItem, updateTicketItem, removeTicketItem, publicTicket,
   addDeposit, removeDeposit, ticketTimer, addManualTime, runningTimer, emit, WEBHOOK_EVENTS,
