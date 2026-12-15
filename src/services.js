@@ -374,7 +374,7 @@ function saveItem(data, id = null, actor) {
       if (!serial) throw new AppError('Serial / IMEI is required for a device');
       if (serialTaken(serial)) throw new AppError('Serial already exists');
       if (!data.name) data.name = deviceName(data);
-      if (!data.category) data.category = 'Devices';
+      if (!data.category) data.category = 'Phones';
       if (!data.subcategory) data.subcategory = String(data.brand).trim();
       data.min_stock = 0;
     }
@@ -1425,7 +1425,11 @@ function report({ from, to } = {}) {
 // is a %, Interac debit is a flat 10 cents a transaction).
 function dailyBucket(line) {
   const cat = String(line.category || '').trim().toLowerCase();
-  if (line.kind === 'device' || cat === 'devices') return 'phones';
+  // Category names were cleaned up on 2026-12-15 ('Devices' → 'Phones',
+  // 'Carte de recharge' → 'Recharge'): accept both spellings so invoices
+  // sold under the old names keep landing in the same buckets. The
+  // 'recharge' substring check below already matches both top-up names.
+  if (line.kind === 'device' || cat === 'devices' || cat === 'phones') return 'phones';
   if (cat.includes('recharge') || /recharge/i.test(line.description || '')) return 'recharge';
   if (line.from_ticket) return 'repair';
   return 'accessories'; // everything that is not a phone, a top-up or a ticket repair

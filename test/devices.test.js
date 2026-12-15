@@ -81,7 +81,7 @@ test('New device: stock 1, composed name, serial in stock', async () => {
   assert.equal(d1.kind, 'device');
   assert.equal(d1.stock, 1);
   assert.equal(d1.name, 'Apple iPhone 13 · 128 Go · Noir');
-  assert.equal(d1.category, 'Devices');
+  assert.equal(d1.category, 'Phones');
   assert.equal(d1.subcategory, 'Apple');
   assert.equal(d1.model, 'iPhone 13');
   assert.equal(d1.brand, 'Apple');
