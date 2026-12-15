@@ -530,4 +530,10 @@ test('daily table: month rows by payment method and sale type, card fees 2.3% of
   assert.match(js, /table-wrap daily-wrap"><table class="daily-table">/);
   assert.match(css, /\.daily-wrap\s*\{[^}]*overflow:\s*auto/);
   assert.match(css, /\.daily-table th\s*\{[^}]*position:\s*sticky;[^}]*top:\s*0;[^}]*background:\s*var\(--panel\)/);
+  // Owner's column order: headline numbers first, sale-type split, then
+  // the debit/credit/fees detail far right; each group tinted.
+  assert.match(js, /dc-cash">Cash<\/th><th class="right dc-card">Card<\/th><th class="right dc-total">Total<\/th><th class="right dc-tprofit">Total profit<\/th><th class="right dc-repair">Repair<\/th>/);
+  assert.match(js, /dc-recharge">Recharge profit<\/th><th class="right dc-detail">Debit<\/th><th class="right dc-detail">Credit<\/th>/);
+  assert.match(css, /\.daily-table \.dc-cash \{ --tint:/);
+  assert.match(css, /\.daily-table td\[class\*="dc-"\] \{ background: color-mix/);
 });
