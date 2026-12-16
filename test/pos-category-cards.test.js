@@ -36,6 +36,20 @@ test('level 1: category cards with house line icons, Lucky/Chatr on the SIM icon
   assert.ok(!/pos-cat-icon[^;]*<img/.test(posJs), 'category icons must be inline SVG, not images');
 });
 
+test('level 1: no "All" card — the level starts straight at the categories', () => {
+  // Owner, 2026-12-15: the All card ("All · 116 items") was never
+  // clicked, so it is gone. The cards render from the category list
+  // alone, with no empty-string entry and no 'All' name fallback; the
+  // search box (rendered above the cards) still covers everything.
+  assert.ok(!posJs.includes("['', ...categories]"), 'no empty-string entry in the category cards');
+  assert.match(posJs, /\$\{categories\.map\(\(c\) => `<button class="pos-cat-card/);
+  assert.ok(!posJs.includes("c ? esc(c) : 'All'"), 'no All fallback on the category card name');
+  assert.ok(!/data-cat=""/.test(posJs), 'no card carries the empty category');
+  // The levels below keep their own "All" (only level 1 lost it).
+  assert.ok(posJs.includes("['', ...subs]"), 'subcategory All is untouched');
+  assert.ok(posJs.includes("['', ...models]"), 'model All is untouched');
+});
+
 test('level 1/2/3: breadcrumb, brand cards with the official gray logos, model pills', () => {
   assert.match(posJs, /class="pos-crumbs" id="crumbs"/);
   assert.match(posJs, /const drawCrumbs = \(\) => \{/);

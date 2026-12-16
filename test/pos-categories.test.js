@@ -125,11 +125,13 @@ test('filterPosItems: items without a category only match "All"', () => {
 
 test('pagePOS renders the category cards above the tiles', () => {
   // Card grid sits between the search input and the tiles, built from
-  // "All" plus every derived category — unconditionally, even with a
-  // single category. Each card is icon + name + item count.
+  // every derived category — unconditionally, even with a single
+  // category. Each card is icon + name + item count. There is no "All"
+  // card (owner, 2026-12-15: it was never clicked); the level starts
+  // straight at the categories.
   assert.match(posJs, /id="cats"/);
-  assert.match(posJs, /\['', \.\.\.categories\]\.map\(\(c\) => `<button class="pos-cat-card\$\{c === activeCategory \? ' sel' : ''\}" data-cat=/);
-  assert.match(posJs, /<span class="pos-cat-name">\$\{c \? esc\(c\) : 'All'\}<\/span>/);
+  assert.match(posJs, /\$\{categories\.map\(\(c\) => `<button class="pos-cat-card\$\{c === activeCategory \? ' sel' : ''\}" data-cat=/);
+  assert.match(posJs, /<span class="pos-cat-name">\$\{esc\(c\)\}<\/span>/);
   assert.match(posJs, /<span class="pos-cat-icon">\$\{catIcon\(c\)\}<\/span>/);
   assert.match(posJs, /<span class="pos-cat-count">\$\{catCount\(c\)\}<\/span>/);
   // Parts items are filtered out of the till list before anything
@@ -142,6 +144,7 @@ test('pagePOS renders the category cards above the tiles', () => {
   assert.match(posJs, /classList\.toggle\('sel', b\.dataset\.cat === activeCategory\)/);
   // The tile list goes through the combined filter, not the old search-only one.
   assert.match(posJs, /filterPosItems\(items, \$\('#q'\)\.value, activeCategory, activeSubcategory, activeModel || ''\)/);
-  // "All" is active by default.
+  // Nothing is selected by default: no card is marked and no product
+  // shows until a category is picked.
   assert.match(posJs, /let activeCategory = null;/);
 });

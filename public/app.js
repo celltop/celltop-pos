@@ -1079,7 +1079,6 @@ async function pagePOS(el) {
   // preview (drawn in-house, no external image). A category created
   // later falls back to the tag icon.
   const CAT_ICONS = {
-    '': '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="8" y="8" width="13" height="13" rx="3"/><rect x="27" y="8" width="13" height="13" rx="3"/><rect x="8" y="27" width="13" height="13" rx="3"/><rect x="27" y="27" width="13" height="13" rx="3"/></svg>',
     'Case/Temper': '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="15" y="6" width="18" height="36" rx="4"/><rect x="19" y="10" width="6" height="8" rx="2"/><path d="M22 36 L30 24" opacity=".45"/></svg>',
     Cases: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="15" y="6" width="18" height="36" rx="4"/><rect x="19" y="10" width="6" height="8" rx="2"/></svg>',
     'Tempered Glass': '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="15" y="6" width="18" height="36" rx="4"/><path d="M20 34 L29 15"/><path d="M24 38 L32 21" opacity=".45"/></svg>',
@@ -1090,7 +1089,7 @@ async function pagePOS(el) {
     Services: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M30 8 a8.5 8.5 0 1 0 8 12.5 L40 18 l-2.5-2.5 2-2 -3.5-3.5 -2 2 -2.6-2.4 A8.5 8.5 0 0 0 30 8 z" transform="translate(-4 2) scale(.92)"/><path d="M14 34 L30 18"/></svg>',
   };
   const catIcon = (c) => CAT_ICONS[c] || '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 10h18l10 10-18 18-10-10z"/><circle cx="17" cy="17" r="2.6"/></svg>';
-  const catCount = (c) => { const n = c ? items.filter((i) => (i.category || '').trim() === c).length : items.length; return `${n} item${n === 1 ? '' : 's'}`; };
+  const catCount = (c) => { const n = items.filter((i) => (i.category || '').trim() === c).length; return `${n} item${n === 1 ? '' : 's'}`; };
   // Brand cards (level 2) for the brand-led categories; every other
   // category shows its subcategories as simple pills instead.
   const BRAND_CATS = ['Case/Temper', 'Cases', 'Tempered Glass', 'Phones', 'Parts'];
@@ -1128,8 +1127,11 @@ async function pagePOS(el) {
     // which refuses it with a toast.
     return list.filter((i) => !(i.kind === 'device' && i.stock <= 0) && (!category || (i.category || '').trim() === category) && (!subcategory || (i.subcategory || '').trim() === subcategory) && (!model || itemModels(i).includes(model)) && (!q || `${i.name} ${i.sku} ${i.barcode} ${i.category} ${(i.serials || []).join(' ')}`.toLowerCase().includes(q)));
   };
-  // null = nothing pressed yet at that level ('' = "All" pressed):
-  // no button looks selected and no products show until he chooses.
+  // null = nothing pressed yet at that level: no button looks selected
+  // and no products show until he chooses. Level 1 has no "All" card
+  // (owner, 2026-12-15: he never clicked it) — the level starts straight
+  // at the category cards, and the search box still covers the whole
+  // sellable inventory. ('' = "All" pressed survives at levels 2 and 3.)
   let activeCategory = null;
   let activeSubcategory = null;
   // null = no model pressed yet: products stay hidden until a model (or
@@ -1138,7 +1140,7 @@ async function pagePOS(el) {
   let activeModel = null;
   const categories = posCategories(items);
   el.innerHTML = pageTop('Point of sale') + `<div class="pos"><div class="card pos-picker">
-      <input id="q" placeholder="Scan barcode / IMEI or search products…" autofocus><div class="pos-crumbs" id="crumbs"></div><div class="pos-cats" id="cats">${['', ...categories].map((c) => `<button class="pos-cat-card${c === activeCategory ? ' sel' : ''}" data-cat="${esc(c)}"><span class="pos-cat-icon">${catIcon(c)}</span><span class="pos-cat-name">${c ? esc(c) : 'All'}</span><span class="pos-cat-count">${catCount(c)}</span></button>`).join('')}</div><div id="subcats"></div><div id="models"></div><div class="tiles" id="tiles" style="margin-top:10px"></div></div>
+      <input id="q" placeholder="Scan barcode / IMEI or search products…" autofocus><div class="pos-crumbs" id="crumbs"></div><div class="pos-cats" id="cats">${categories.map((c) => `<button class="pos-cat-card${c === activeCategory ? ' sel' : ''}" data-cat="${esc(c)}"><span class="pos-cat-icon">${catIcon(c)}</span><span class="pos-cat-name">${esc(c)}</span><span class="pos-cat-count">${catCount(c)}</span></button>`).join('')}</div><div id="subcats"></div><div id="models"></div><div class="tiles" id="tiles" style="margin-top:10px"></div></div>
     <div class="card"><h2>Sale</h2><div id="cust"></div><div class="hr"></div><div id="cart"></div></div></div>`;
   const tiles = () => {
     // No products before a model is pressed (when this subcategory has
