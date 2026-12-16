@@ -4,11 +4,17 @@
 // the families (generations) first, and only a family that really
 // has variants opens a variant level (13 → 13, 13 Mini, 13 Pro,
 // 13 Pro Max). A family with a single variant goes straight to the
-// products. Families and variants are derived from the real model
-// values of the subcategory, the same way posModels derives the
-// models. Phones does NOT group: selling a phone, he wants the full
-// model names flat after the brand — iPhone 15 next to iPhone 15
-// Pro Max — and a click goes straight to that model's products.
+// products. Family membership comes from the real model values of
+// the subcategory, the same way posModels derives the models — but
+// the VARIANTS are read off the product NAMES (itemFamilyVariant):
+// in Case/Temper the model field holds only the generation, so
+// "Case iphone 13 pro" (model "13") is the 13 Pro variant of the
+// 13 family. A name with no readable suffix for the clicked
+// generation falls back to the base variant, so every item of a
+// family stays reachable under exactly one variant. Phones does
+// NOT group: selling a phone, he wants the full model names flat
+// after the brand — iPhone 15 next to iPhone 15 Pro Max — and a
+// click goes straight to that model's products.
 // All the picker pills run at their first size again (a 2/3
 // scale-down and a double-up of the model pills both came and went).
 //
@@ -54,17 +60,26 @@ function extractBlock(src, name) {
   return src.slice(start, end + 1);
 }
 
-const { posModels, posFamilies, filterPosItems, FAMILY_CATS, familyNav } = new Function(`
+const { posModels, posFamilies, posFamilyItems, itemFamilyVariant, filterPosItems, FAMILY_CATS, familyNav } = new Function(`
   ${extractStatement(posJs, 'itemModels')}
   ${extractStatement(posJs, 'genValue')}
   ${extractStatement(posJs, 'modelCompare')}
   ${extractStatement(posJs, 'posModels')}
   ${extractBlock(posJs, 'modelFamily')}
+  ${extractBlock(posJs, 'familyGen')}
+  ${extractStatement(posJs, 'nameTokens')}
+  ${extractStatement(posJs, 'SUFFIX_WORDS')}
+  ${extractBlock(posJs, 'suffixAfter')}
+  ${extractStatement(posJs, 'suffixAttached')}
+  ${extractBlock(posJs, 'itemFamilyVariant')}
+  ${extractStatement(posJs, 'VARIANT_ORDER')}
+  ${extractBlock(posJs, 'variantRank')}
+  ${extractStatement(posJs, 'posFamilyItems')}
   ${extractBlock(posJs, 'posFamilies')}
   ${extractStatement(posJs, 'FAMILY_CATS')}
   ${extractStatement(posJs, 'familyNav')}
   ${extractBlock(posJs, 'filterPosItems')}
-  return { posModels, posFamilies, filterPosItems, FAMILY_CATS, familyNav };
+  return { posModels, posFamilies, posFamilyItems, itemFamilyVariant, filterPosItems, FAMILY_CATS, familyNav };
 `)();
 
 const item = (category, subcategory, model, extra = {}) => ({ name: `${category} ${model}`, category, subcategory, kind: 'product', stock: 3, model, ...extra });
@@ -101,19 +116,24 @@ test('Phones has no family level: the full model names list flat after the brand
 });
 
 test('families: the shop\u2019s real Case/Temper models (generations, Samsung variants)', () => {
-  // Case/Temper → Apple stores only the generation in the model field,
-  // so every family there has one variant and goes straight to the
-  // products — newest first, X line after 11, SE last.
+  // Case/Temper → Apple stores only the generation in the model field.
+  // The fixture names here are the helper's plain "category + model"
+  // strings, which carry no variant suffix, so every family still has
+  // one variant and goes straight to the products — newest first,
+  // X line after 11, SE last. (With the shop's real product names the
+  // variant level opens: see the production-names test below.)
   const appleModels = ['11', '11,XR', '11,XS,X', '12', '13', '14,13', '15,14,13', '16', '17', '18,17', '5', '8,7,6', '8,7,SE', 'XR'];
   const appleItems = appleModels.map((m) => item('Case/Temper', 'Apple', m));
   const appleFamilies = posFamilies(appleItems, 'Case/Temper', 'Apple');
   assert.deepEqual(appleFamilies.map((f) => f.label), ['18', '17', '16', '15', '14', '13', '12', '11', 'X', 'XR', 'XS', '8', '7', '6', '5', 'SE']);
-  assert.ok(appleFamilies.every((f) => f.variants.length === 1), 'no variant level in Case/Temper → Apple today');
-  // Case/Temper → Samsung has real variant families.
+  assert.ok(appleFamilies.every((f) => f.variants.length === 1), 'no variant level when the names carry no suffix');
+  // Case/Temper → Samsung has real variant families. Variant tiles
+  // run in shelf order — base, Mini, Pro, Pro Max, Plus, Ultra, FE —
+  // so the S21 family lists S21+ before S21 Ultra.
   const samsungModels = ['A13', 'A15', 'A16/A17', 'A33', 'A52', 'A53', 'A56/A36', 'A57', 'Note 20', 'Note 20 Ultra', 'S20', 'S21 Ultra', 'S21+', 'S22 Ultra', 'S26', 'S26 Ultra'];
   const samsungItems = samsungModels.map((m) => item('Case/Temper', 'Samsung', m));
   const samsung = byLabel(posFamilies(samsungItems, 'Case/Temper', 'Samsung'));
-  assert.deepEqual(samsung['S21'], ['S21 Ultra', 'S21+']);
+  assert.deepEqual(samsung['S21'], ['S21+', 'S21 Ultra']);
   assert.deepEqual(samsung['Note 20'], ['Note 20', 'Note 20 Ultra']);
   assert.deepEqual(samsung['S26'], ['S26', 'S26 Ultra']);
   // Combined values name several models in one string: they stay
@@ -121,6 +141,165 @@ test('families: the shop\u2019s real Case/Temper models (generations, Samsung va
   assert.deepEqual(samsung['A16/A17'], ['A16/A17']);
   assert.deepEqual(samsung['A56/A36'], ['A56/A36']);
   assert.deepEqual(samsung['S22 Ultra'], ['S22 Ultra']);
+});
+
+// The shop's real Case/Temper items (production API pull, 2026-12-15):
+// [name, model field, subcategory]. The model field holds only the
+// generation — the variants live in the names.
+const REAL_CT = [
+  ['Case  iPhone 16e / iPhone 17e', '17,16', 'Apple'],
+  ['Case iphone 11 pro /X/XS', '11', 'Apple'],
+  ['Case iphone 11 pro Max', '11', 'Apple'],
+  ['Case iphone 12 / 12 pro', '12', 'Apple'],
+  ['Case iphone 12 pro Max', '12', 'Apple'],
+  ['Case iphone 13 pro', '13', 'Apple'],
+  ['Case iphone 13 pro Max', '13', 'Apple'],
+  ['Case iphone 13/14/15', '15,14,13', 'Apple'],
+  ['Case iphone 14 pro', '14', 'Apple'],
+  ['Case iphone 14 pro Max', '14', 'Apple'],
+  ['Case iphone 14+/15+', '15,14', 'Apple'],
+  ['Case iphone 15 pro', '15', 'Apple'],
+  ['Case iphone 15 pro Max', '15', 'Apple'],
+  ['Case iphone 16 ', '16', 'Apple'],
+  ['Case iphone 16 +', '16', 'Apple'],
+  ['Case iphone 16 pro', '16', 'Apple'],
+  ['Case iphone 16 pro Max', '16', 'Apple'],
+  ['Case iphone 17', '17', 'Apple'],
+  ['Case iphone 17 air', '17', 'Apple'],
+  ['Case iphone 17 pro / 18 pro', '18,17', 'Apple'],
+  ['Case iphone 17 pro max  / 18 pro max ', '18,17', 'Apple'],
+  ['Case iphone 18 duo ', '18', 'Apple'],
+  ['Case iphone 7/8/SE', '8,7,SE', 'Apple'],
+  ['Case iphone XR', 'XR', 'Apple'],
+  ['Case iphone XR / 11 ', '11', 'Apple'],
+  ['OTTER Symmetry 12 pro max ', '12', 'Apple'],
+  ['OTTER Symmetry 13 pro max ', '13', 'Apple'],
+  ['OTTER Symmetry 14+ /  15+', '15,14', 'Apple'],
+  ['OTTER Symmetry XR', 'XR', 'Apple'],
+  ['OTTER defender 12 / 12PRO', '12', 'Apple'],
+  ['OTTER defender 12 pro max ', '12', 'Apple'],
+  ['OTTER defender 13 pro max ', '13', 'Apple'],
+  ['OTTER defender 13/14/15', '15,14,13', 'Apple'],
+  ['OTTER defender 14 PRO', '14', 'Apple'],
+  ['iPhone 11 Pro Max Tempered Glass', '11', 'Apple'],
+  ['iPhone 12 / 12 pro Tempered Glass', '12', 'Apple'],
+  ['iPhone 12 mini Tempered Glass', '12', 'Apple'],
+  ['iPhone 12 pro Max Tempered Glass', '12', 'Apple'],
+  ['iPhone 13 pro max / 14+ Tempered Glass', '14,13', 'Apple'],
+  ['iPhone 13/13p/14/16e/17e  Tempered Glass', '17,16,14,13', 'Apple'],
+  ['iPhone 14 pro Tempered Glass', '14', 'Apple'],
+  ['iPhone 15/15 pro 16/ Tempered Glass', '16,15', 'Apple'],
+  ['iPhone 17 / 18 pro max  Tempered Glass', '18,17', 'Apple'],
+  ['iPhone 18 Pro / 17 Pro / 17 / 16 Pro Tempered Glass', '18,17,16', 'Apple'],
+  ['iPhone 5s Tempered Glass', '5', 'Apple'],
+  ['iPhone 6+/7+8+ Tempered Glass', '8,7,6', 'Apple'],
+  ['iPhone 7/8/SE Tempered Glass', '8,7,SE', 'Apple'],
+  ['iPhone X/XS/11pro Tempered Glass', '11,XS,X', 'Apple'],
+  ['iPhone XR/11 Tempered Glass', '11,XR', 'Apple'],
+  ['Case pixel 9a', '9a', 'Google'],
+  ['Google Pixel 6 Tempered Glass', '6', 'Google'],
+  ['Google Pixel 9 Pro XL / 10 Pro XL / 11 Pro XL Tempered Glas', 'Google Pixel 9 Pro XL / 10 Pro XL / 11 Pro XL ', 'Google'],
+  ['A16 Tempered Glass', 'A16/A17', 'Samsung'],
+  ['Case A15', 'A15', 'Samsung'],
+  ['Case A16/A17', 'A16/A17', 'Samsung'],
+  ['Case A33', 'A33', 'Samsung'],
+  ['Case A52 ', 'A52', 'Samsung'],
+  ['Case A53 ', 'A53', 'Samsung'],
+  ['Case A56/A36', 'A56/A36', 'Samsung'],
+  ['Case A57', 'A57', 'Samsung'],
+  ['Case Note 20', 'Note 20', 'Samsung'],
+  ['Case Note 20 Ultra', 'Note 20 Ultra', 'Samsung'],
+  ['Case S21 Ultra', 'S21 Ultra', 'Samsung'],
+  ['Case S21+', 'S21+', 'Samsung'],
+  ['Case S22 Ultra', 'S22 Ultra', 'Samsung'],
+  ['Case S26', 'S26', 'Samsung'],
+  ['Case S26 Ultra', 'S26 Ultra', 'Samsung'],
+  ['case A13', 'A13', 'Samsung'],
+  ['case s20', 'S20', 'Samsung'],
+].map(([name, model, subcategory], i) => ({ id: i + 1, name, model, subcategory, category: 'Case/Temper', kind: 'product', stock: 3 }));
+const underVariant = (items, sub, famKey, variant) => {
+  const fam = posFamilies(items, 'Case/Temper', sub).find((f) => f.key === famKey);
+  return posFamilyItems(items, 'Case/Temper', sub, fam).filter((i) => itemFamilyVariant(i, fam) === variant).map((i) => i.name);
+};
+
+test('variants from real names: family 13 opens 13 / 13 Pro / 13 Pro Max', () => {
+  // The owner's exact ask: Case/Temper → Apple → 13 must show the
+  // variants before the items. There is no 13 Mini product in the
+  // shop, so no 13 Mini tile — only the variants that really have
+  // an item.
+  const f13 = posFamilies(REAL_CT, 'Case/Temper', 'Apple').find((f) => f.key === '13');
+  assert.deepEqual(f13.variants, ['13', '13 Pro', '13 Pro Max']);
+  assert.deepEqual(underVariant(REAL_CT, 'Apple', '13', '13 Pro'), ['Case iphone 13 pro']);
+  assert.deepEqual(underVariant(REAL_CT, 'Apple', '13', '13 Pro Max'), [
+    'Case iphone 13 pro Max', 'OTTER Symmetry 13 pro max ', 'OTTER defender 13 pro max ', 'iPhone 13 pro max / 14+ Tempered Glass',
+  ]);
+  // The multi-generation names carry no 13 suffix on their 13
+  // segment, so they sit under the base variant.
+  assert.deepEqual(underVariant(REAL_CT, 'Apple', '13', '13'), [
+    'Case iphone 13/14/15', 'OTTER defender 13/14/15', 'iPhone 13/13p/14/16e/17e  Tempered Glass',
+  ]);
+});
+
+test('variants from real names: Samsung S21 and Note 20, shelf order', () => {
+  const samsung = posFamilies(REAL_CT, 'Case/Temper', 'Samsung');
+  assert.deepEqual(samsung.find((f) => f.key === 's21').variants, ['S21+', 'S21 Ultra']);
+  assert.deepEqual(samsung.find((f) => f.key === 'note 20').variants, ['Note 20', 'Note 20 Ultra']);
+  assert.deepEqual(underVariant(REAL_CT, 'Samsung', 's21', 'S21+'), ['Case S21+']);
+  assert.deepEqual(underVariant(REAL_CT, 'Samsung', 's21', 'S21 Ultra'), ['Case S21 Ultra']);
+});
+
+test('variants from real names: a grouped name gives each family its own segment', () => {
+  // "Case iphone 17 pro / 18 pro" is filed under both generations;
+  // each family reads the variant from its own segment of the name.
+  assert.deepEqual(underVariant(REAL_CT, 'Apple', '17', '17 Pro'), [
+    'Case iphone 17 pro / 18 pro', 'iPhone 18 Pro / 17 Pro / 17 / 16 Pro Tempered Glass',
+  ]);
+  assert.deepEqual(underVariant(REAL_CT, 'Apple', '18', '18 Pro'), [
+    'Case iphone 17 pro / 18 pro', 'iPhone 18 Pro / 17 Pro / 17 / 16 Pro Tempered Glass',
+  ]);
+  assert.deepEqual(underVariant(REAL_CT, 'Apple', '18', '18 Pro Max'), [
+    'Case iphone 17 pro max  / 18 pro max ', 'iPhone 17 / 18 pro max  Tempered Glass',
+  ]);
+  // "… / 14+" reads as the Plus variant of family 14 (Apple spells
+  // it out; only the Samsung S line keeps the "+").
+  assert.deepEqual(underVariant(REAL_CT, 'Apple', '14', '14 Plus'), [
+    'Case iphone 14+/15+', 'OTTER Symmetry 14+ /  15+', 'iPhone 13 pro max / 14+ Tempered Glass',
+  ]);
+});
+
+test('variants from real names: single-variant families stay direct', () => {
+  const apple = posFamilies(REAL_CT, 'Case/Temper', 'Apple');
+  // XR: every name is the plain model — one variant, labelled by it.
+  const xr = apple.find((f) => f.key === 'xr');
+  assert.deepEqual(xr.variants, ['XR']);
+  assert.equal(xr.label, 'XR');
+  // "iPhone 5s" never spells a bare "5": the item falls back to the
+  // base variant instead of getting lost.
+  const f5 = apple.find((f) => f.key === '5');
+  assert.deepEqual(f5.variants, ['5']);
+  // Combined model values stay their own family with no variant
+  // level, exactly as before.
+  const samsung = posFamilies(REAL_CT, 'Case/Temper', 'Samsung');
+  assert.deepEqual(samsung.find((f) => f.key === 'a16/a17').variants, ['A16/A17']);
+  const google = posFamilies(REAL_CT, 'Case/Temper', 'Google');
+  const xl = google.find((f) => f.key.startsWith('google pixel 9'));
+  assert.equal(xl.variants.length, 1);
+});
+
+test('variants from real names: every item is reachable under exactly one variant per family', () => {
+  for (const sub of ['Apple', 'Samsung', 'Google']) {
+    for (const fam of posFamilies(REAL_CT, 'Case/Temper', sub)) {
+      const famItems = posFamilyItems(REAL_CT, 'Case/Temper', sub, fam);
+      const seen = new Map();
+      for (const v of fam.variants) {
+        for (const i of famItems.filter((x) => itemFamilyVariant(x, fam) === v)) {
+          assert.ok(!seen.has(i.id), `${i.name} appears under two variants of ${fam.label}`);
+          seen.set(i.id, v);
+        }
+      }
+      assert.equal(seen.size, famItems.length, `family ${fam.label}: some item is under no variant`);
+    }
+  }
 });
 
 test('families: XS and XS Max group together, XR and X stand alone', () => {

@@ -1104,21 +1104,108 @@ async function pagePOS(el) {
     const label = branded ? `${t[0]} ${gen}` : gen.replace(/\+$/, '');
     return { key: label.toLowerCase(), label };
   };
-  // The families of one subcategory, newest first, each with its
-  // variant models in shelf order (base first, then Mini / Pro /
-  // Pro Max / Plus / Ultra / FE). A family with a single variant is
-  // labelled by that model itself: its tile goes straight to the
-  // products, no empty variant level in between.
+  // The generation token a family's variants are read against: the
+  // last word of the family label ("13", "S21", "Note 20" → "20").
+  // A combined label ("A16/A17", the Pixel Pro XL glass) names
+  // several generations at once, so no single token can be read
+  // from a product name for it — it gets no variant level.
+  const familyGen = (label) => {
+    const m = String(label || '').trim();
+    if (!m || m.includes('/')) return null;
+    const t = m.split(/\s+/);
+    return t[t.length - 1].toLowerCase();
+  };
+  // A product name as lowercase tokens, with the spellings the till
+  // meets normalised first: "iphone13" → "iphone 13" (a brand word
+  // stuck to its generation), "16 +" → "16+" (a spaced plus belongs
+  // to the generation before it).
+  const nameTokens = (name) => String(name || '').toLowerCase()
+    .replace(/(iphone|galaxy|pixel|note)(\d)/g, '$1 $2')
+    .replace(/(\d)\s*\+/g, '$1+')
+    .split(/[^a-z0-9+]+/)
+    .filter(Boolean);
+  // The variant suffixes a name can carry after its generation, in
+  // the canonical spelling the variant tiles show. "PLUS" is a
+  // placeholder: the tile spells it "+" on the Samsung S line
+  // ("S21+") and "Plus" everywhere else ("14 Plus").
+  const SUFFIX_WORDS = { pro: 'Pro', mini: 'Mini', plus: 'PLUS', max: 'Max', ultra: 'Ultra', fe: 'FE', xl: 'XL', air: 'Air' };
+  // The suffix right after the generation token at tokens[i], if the
+  // name segment there carries one ("13 pro max" → "Pro Max").
+  const suffixAfter = (tokens, i) => {
+    if (tokens[i + 1] === 'pro' && tokens[i + 2] === 'max') return 'Pro Max';
+    return SUFFIX_WORDS[tokens[i + 1]] || null;
+  };
+  // The suffix stuck to the generation inside one token, if any
+  // ("11pro" → "Pro", "13p" → "Pro", "14+" → "PLUS"). A remainder
+  // that is no suffix ("16e", "5s") means the token names another
+  // model, not this generation with a variant.
+  const suffixAttached = (rest) => (rest === 'promax' ? 'Pro Max' : rest === 'p' ? 'Pro' : rest === '+' ? 'PLUS' : SUFFIX_WORDS[rest] || null);
+  // The variant of one item inside one family, read off the item's
+  // NAME (owner, 2026-12-15): in Case/Temper the model field holds
+  // only the generation, so the variant lives in the product name —
+  // "Case iphone 13 pro" is the 13 Pro variant of family 13. The
+  // name segment for the clicked generation decides: a grouped name
+  // ("Case iphone 17 pro / 18 pro") gives each family the variant
+  // its own segment names. A name whose segment for this generation
+  // carries no readable suffix — or never mentions the generation
+  // at all — falls back to the base variant, so every item of the
+  // family stays reachable under exactly one variant.
+  const itemFamilyVariant = (item, family) => {
+    const base = family.base;
+    if (!family.gen) return base;
+    const tokens = nameTokens(item.name);
+    for (let k = 0; k < tokens.length; k++) {
+      const t = tokens[k];
+      let suffix = null;
+      if (t === family.gen) suffix = suffixAfter(tokens, k);
+      else if (t.length > family.gen.length && t.startsWith(family.gen)) {
+        suffix = suffixAttached(t.slice(family.gen.length));
+        if (!suffix) continue; // "16e", "5s": another model, keep looking
+      } else continue;
+      if (!suffix) return base;
+      if (suffix === 'PLUS') return family.gen.startsWith('s') ? `${base}+` : `${base} Plus`;
+      return `${base} ${suffix}`;
+    }
+    return base;
+  };
+  // Variant tiles in shelf order: the base first, then Mini, Pro,
+  // Pro Max, Plus, Ultra, FE (Air, XL and Max after those).
+  const VARIANT_ORDER = ['Mini', 'Pro', 'Pro Max', 'Plus', 'Ultra', 'FE', 'Air', 'XL', 'Max'];
+  const variantRank = (label, base) => {
+    if (label === base) return 0;
+    const s = label.slice(base.length).trim();
+    const i = VARIANT_ORDER.indexOf(s === '+' ? 'Plus' : s);
+    return i < 0 ? VARIANT_ORDER.length + 1 : i + 1;
+  };
+  // The sellable items of one family (an item belongs to every
+  // family its model field names), in list order.
+  const posFamilyItems = (list, category, subcategory, family) => list.filter((i) => !(i.kind === 'device' && i.stock <= 0) && (i.category || '').trim() === category && (i.subcategory || '').trim() === subcategory && itemModels(i).some((m) => modelFamily(m).key === family.key));
+  // The families of one subcategory, newest first. Membership still
+  // comes from the model field (posModels), but the variants are
+  // read off the product names (itemFamilyVariant): in Case/Temper
+  // every item of a generation shares the same model value, so the
+  // model field alone could never open a variant level there. A
+  // family with a single variant is labelled by that variant
+  // itself: its tile goes straight to the products, no empty
+  // variant level in between.
   const posFamilies = (list, category, subcategory) => {
     const byKey = new Map();
     for (const m of posModels(list, category, subcategory)) {
       const f = modelFamily(m);
-      if (!byKey.has(f.key)) byKey.set(f.key, { key: f.key, label: f.label, variants: [] });
-      byKey.get(f.key).variants.push(m);
+      if (!byKey.has(f.key)) byKey.set(f.key, { key: f.key, label: f.label, base: f.label, gen: familyGen(f.label), variants: [] });
+    }
+    for (const i of list) {
+      if ((i.kind === 'device' && i.stock <= 0) || (i.category || '').trim() !== category || (i.subcategory || '').trim() !== subcategory) continue;
+      for (const m of itemModels(i)) {
+        const fam = byKey.get(modelFamily(m).key);
+        if (!fam) continue;
+        const v = itemFamilyVariant(i, fam);
+        if (!fam.variants.includes(v)) fam.variants.push(v);
+      }
     }
     const families = [...byKey.values()];
     for (const f of families) {
-      f.variants.sort(modelCompare);
+      f.variants.sort((a, b) => variantRank(a, f.base) - variantRank(b, f.base) || a.localeCompare(b));
       if (f.variants.length === 1) f.label = f.variants[0];
     }
     return families.sort((a, b) => modelCompare(a.label, b.label));
@@ -1183,9 +1270,10 @@ async function pagePOS(el) {
     // still lists it, and other out-of-stock items still show (their
     // stock can be replenished). Scanning a sold IMEI still reaches add(),
     // which refuses it with a toast.
-    // The model filter is one model name, or the list of a family's
-    // variants when "All" is pressed at the variant level (the item
-    // then matches if it fits any of the family's models).
+    // The model filter is one model name, or a list of model names
+    // (the item then matches if it fits any of them). The family
+    // category does not filter here: its variants are read off the
+    // product names, so tiles() narrows the family itself.
     return list.filter((i) => !(i.kind === 'device' && i.stock <= 0) && (!category || (i.category || '').trim() === category) && (!subcategory || (i.subcategory || '').trim() === subcategory) && (!model || (Array.isArray(model) ? itemModels(i).some((m) => model.includes(m)) : itemModels(i).includes(model))) && (!q || `${i.name} ${i.sku} ${i.barcode} ${i.category} ${(i.serials || []).join(' ')}`.toLowerCase().includes(q)));
   };
   // null = nothing pressed yet at that level: no button looks selected
@@ -1221,14 +1309,25 @@ async function pagePOS(el) {
         : hasModels && activeModel === null ? 'Pick a model above to see the products.' : '';
       if (prompt) { $('#tiles').innerHTML = `<div class="muted">${prompt}</div>`; return; }
     }
-    // The model filter: the pressed variant, or — when "All" is
-    // pressed at the variant level — every variant of the family, so
-    // the whole family shows. No model pressed yet filters nothing
-    // (the prompt above has already hidden the products, and a search
-    // still shows its matches across the subcategory).
+    // The model filter. Flat categories filter on the pressed model
+    // value itself. In the family category the pressed state is a
+    // family plus a variant read off the product names — not a model
+    // value — so the model argument stays empty there and the
+    // family/variant narrowing happens on the filtered list below:
+    // a pressed variant keeps only its own items, "All" at the
+    // variant level keeps the whole family, and no variant pressed
+    // yet filters nothing (the prompt above has already hidden the
+    // products, and a search still shows its matches across the
+    // subcategory).
     const famNow = activeFamily ? posFamilies(items, activeCategory, activeSubcategory).find((f) => f.key === activeFamily) : null;
-    const modelArg = activeModel === null ? '' : activeModel || (famNow && famNow.variants.length > 1 ? famNow.variants : '');
-    const list = filterPosItems(items, $('#q').value, activeCategory || '', activeSubcategory || '', modelArg).slice(0, 60);
+    const modelArg = familyNav(activeCategory) ? '' : (activeModel || '');
+    let list = filterPosItems(items, $('#q').value, activeCategory || '', activeSubcategory || '', modelArg);
+    if (famNow && activeModel !== null) {
+      const inFamily = new Set(posFamilyItems(items, activeCategory, activeSubcategory, famNow).map((i) => i.id));
+      list = list.filter((i) => inFamily.has(i.id));
+      if (activeModel) list = list.filter((i) => itemFamilyVariant(i, famNow) === activeModel);
+    }
+    list = list.slice(0, 60);
     // Sold devices never reach the tiles (filterPosItems hides them);
     // add() and the server still refuse one that is scanned in.
     $('#tiles').innerHTML = list.map((i) => `<button class="tile" data-id="${i.id}"><b>${esc(i.name)}</b><span class="muted small">${money(i.price)}${i.kind !== 'service' ? ` · ${i.stock} left` : ''}</span></button>`).join('') || '<div class="muted">No match</div>';
@@ -1483,9 +1582,10 @@ async function pagePOS(el) {
     drawVariants();
   };
   // Variant row, only while a family with several variants is
-  // selected: one pill per variant model, base first, plus "All"
-  // (the whole family). Pressing one leaves the products alone on
-  // screen. Flat categories never fill it (no family is ever picked).
+  // selected: one pill per variant (read off the product names),
+  // base first, plus "All" (the whole family). Pressing one leaves
+  // the products alone on screen. Flat categories never fill it
+  // (no family is ever picked).
   const drawVariants = () => {
     const row = $('#variants'); if (!row) return;
     const fam = activeFamily ? posFamilies(items, activeCategory, activeSubcategory).find((f) => f.key === activeFamily) : null;
