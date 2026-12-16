@@ -190,7 +190,7 @@ test('pagePOS renders the model row under the subcategory row', () => {
   assert.match(posJs, /\['', \.\.\.variants\]\.map\(\(s\) => `<button class="pos-pill\$\{s === activeModel \? ' sel' : ''\}" data-model=/);
   assert.match(posJs, />\$\{s \? esc\(s\) : 'All'\}<\/button>/);
   // The row is drawn on load (empty: no subcategory selected yet).
-  assert.match(posJs, /showCust\(null\); drawSubcats\(\); tiles\(\); draw\(\);/);
+  assert.match(posJs, /showCust\(customer\); drawSubcats\(\); tiles\(\); draw\(\);/);
   // Clicking a variant selects it, marks it active and re-renders.
   assert.match(posJs, /activeModel = b\.dataset\.model; drawVariants\(\); tiles\(\);/);
   // "All" is active by default at all three levels.

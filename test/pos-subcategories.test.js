@@ -125,7 +125,7 @@ test('pagePOS renders the subcategory row under the category row', () => {
   assert.match(posJs, /\['', \.\.\.subs\]\.map\(\(s\) => `<button class="pos-pill\$\{s === activeSubcategory \? ' sel' : ''\}" data-sub=/);
   assert.match(posJs, />\$\{s \? esc\(s\) : 'All'\}<\/button>/);
   // The row is drawn on load (empty: no category selected yet).
-  assert.match(posJs, /showCust\(null\); drawSubcats\(\); tiles\(\); draw\(\);/);
+  assert.match(posJs, /showCust\(customer\); drawSubcats\(\); tiles\(\); draw\(\);/);
   // Clicking a subcategory selects it, marks it active and re-renders.
   assert.match(posJs, /activeSubcategory = b\.dataset\.sub; drawSubcats\(\); tiles\(\);/);
   // Switching category resets the subcategory and rebuilds both rows.

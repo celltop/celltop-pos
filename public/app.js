@@ -78,11 +78,26 @@ const modelShortForm = (brand, name) => {
   return name;
 };
 
+// Session response cache (owner, 2026-12-15): every screen used to
+// refetch everything on every visit, and each call takes a second
+// or more, so moving between screens felt like starting over. GET
+// responses are kept in memory for the session and reused when a
+// screen is revisited; any write (POST/PUT/DELETE) clears the whole
+// cache, so after one of the user's own actions the next screen
+// always loads fresh data — the cache can only ever serve what the
+// user's last action left behind. Nothing is stored on disk: a full
+// page reload starts empty, exactly like before. Callers get a
+// copy, so a page that sorts or edits its list cannot poison what
+// the next screen reuses.
+const apiCache = new Map();
 async function api(method, url, body) {
+  if (method === 'GET' && apiCache.has(url)) return structuredClone(apiCache.get(url));
   const r = await fetch('/api' + url, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
   const data = await r.json().catch(() => ({}));
   if (r.status === 401 && !url.startsWith('/login') && !url.startsWith('/setup')) { ME = null; boot(); throw new Error('Signed out'); }
   if (!r.ok) throw new Error(data.error || `Request failed (${r.status})`);
+  if (method === 'GET') { apiCache.set(url, data); return structuredClone(data); }
+  apiCache.clear();
   return data;
 }
 const GET = (u) => api('GET', u);
@@ -264,12 +279,15 @@ function renderLogin(name) {
 
 // ------------------------------------------------------------------ router & layout
 const NAV = [
-  ['#/', 'Dashboard', 'tech'], ['#/tickets', 'Tickets', 'tech'], ['#/pos', 'Point of Sale', 'tech'], ['#/customers', 'Customers', 'tech'],
+  ['#/dashboard', 'Dashboard', 'tech'], ['#/tickets', 'Tickets', 'tech'], ['#/pos', 'Point of Sale', 'tech'], ['#/customers', 'Customers', 'tech'],
   ['#/invoices', 'Invoices', 'tech'], ['#/appointments', 'Appointments', 'tech'], ['#/inventory', 'Inventory', 'tech'],
   ['#/prices', 'Repair Prices', 'tech'], ['#/purchase-orders', 'Purchase Orders', 'manager'], ['#/reports', 'Reports', 'admin'], ['#/daily', 'Daily', 'admin'], ['#/settings', 'Settings', 'admin'],
 ];
 const ROUTES = [
-  [/^\/$/, pageDashboard], [/^\/tickets$/, pageTickets], [/^\/tickets\/new$/, pageNewTicket], [/^\/tickets\/(\d+)$/, pageTicket],
+  // The Point of Sale is the home screen (owner, 2026-12-15): the
+  // app opens — and lands after sign-in — on the till, ready for the
+  // next customer. The Dashboard keeps its own address in the menu.
+  [/^\/$/, pagePOS], [/^\/dashboard$/, pageDashboard], [/^\/tickets$/, pageTickets], [/^\/tickets\/new$/, pageNewTicket], [/^\/tickets\/(\d+)$/, pageTicket],
   [/^\/customers$/, pageCustomers], [/^\/customers\/(\d+)$/, pageCustomer], [/^\/inventory$/, pageInventory], [/^\/inventory\/(\d+)$/, pageItem],
   [/^\/prices$/, pagePrices], [/^\/pos$/, pagePOS], [/^\/invoices$/, pageInvoices], [/^\/invoices\/(\d+)$/, pageInvoice],
   [/^\/purchase-orders$/, pagePOs], [/^\/purchase-orders\/(\d+)$/, pagePO], [/^\/appointments$/, pageAppointments],
@@ -300,10 +318,13 @@ function drawTimerBadge() {
 }
 async function route() {
   const path = location.hash.replace(/^#/, '').split('?')[0] || '/';
+  // The after-print return to the till is armed only for the invoice
+  // a sale just created; going anywhere else first disarms it.
+  if (!/^\/invoices\/\d+$/.test(path)) posReturnAfterPrint = false;
   const need = [[/^\/settings/, 'admin'], [/^\/reports/, 'admin'], [/^\/daily/, 'admin'], [/^\/purchase-orders/, 'manager']].find(([re]) => re.test(path))?.[1];
   const main = shell();
   $('#side').classList.remove('open');
-  $$('.side nav a').forEach((a) => a.classList.toggle('on', a.getAttribute('href') === '#' + (path.match(/^\/[\w-]*/)?.[0] || '/')));
+  $$('.side nav a').forEach((a) => a.classList.toggle('on', a.getAttribute('href') === '#' + (path === '/' ? '/pos' : (path.match(/^\/[\w-]*/)?.[0] || '/'))));
   if (need && !isRole(need)) { main.innerHTML = pageTop('No access') + `<div class="card empty">This page needs the ${need} role. Ask your shop owner if you need access.</div>`; return; }
   for (const [re, fn] of ROUTES) {
     const m = path.match(re);
@@ -1037,8 +1058,25 @@ async function pagePrices(el) {
 }
 
 // ------------------------------------------------------------------ point of sale
+// The till's session state (owner, 2026-12-15): the current cart,
+// its customer and the held carts live outside pagePOS, so leaving
+// the Point of Sale for another screen and coming back restores the
+// sale exactly as it was. The current cart empties only the ways it
+// always did — a completed sale or an explicit Clear — and a full
+// page reload starts over, like the response cache above. A held
+// cart is a sale parked on purpose ("Hold sale") to serve another
+// customer first; resuming one never overwrites a cart in progress.
+let posCart = [];
+let posCustomer = null;
+let posHeld = [];
+// Armed by the till when a sale completes and sends the user to the
+// new invoice: that invoice's first print then returns to the Point
+// of Sale by itself once the print window closes.
+let posReturnAfterPrint = false;
 async function pagePOS(el) {
-  const cart = []; let customer = null;
+  // The cart and its customer are the session's (see above): this
+  // page works on them directly, so navigation loses nothing.
+  const cart = posCart; let customer = posCustomer;
   // Parts never reach the till (owner, 2026-12-15): parts are used on
   // repair tickets, not sold at the counter, so the whole page works on
   // a list without them — no Parts card, and a part found by search or
@@ -1295,7 +1333,7 @@ async function pagePOS(el) {
   const categories = posCategories(items);
   el.innerHTML = pageTop('Point of sale') + `<div class="pos"><div class="card pos-picker">
       <input id="q" placeholder="Scan barcode / IMEI or search products…" autofocus><div class="pos-crumbs" id="crumbs"></div><div class="pos-cats" id="cats">${categories.map((c) => `<button class="pos-cat-card${c === activeCategory ? ' sel' : ''}" data-cat="${esc(c)}"><span class="pos-cat-icon">${catIcon(c)}</span><span class="pos-cat-name">${esc(c)}</span><span class="pos-cat-count">${catCount(c)}</span></button>`).join('')}</div><div id="subcats"></div><div id="models"></div><div id="variants"></div><div class="tiles" id="tiles" style="margin-top:10px"></div></div>
-    <div class="card"><h2>Sale</h2><div id="cust"></div><div class="hr"></div><div id="cart"></div></div></div>`;
+    <div class="card"><h2>Sale</h2><div id="cust"></div><div id="held"></div><div class="hr"></div><div id="cart"></div></div></div>`;
   const tiles = () => {
     // No products before a model is pressed (when this subcategory has
     // models): generation and model buttons first, tiles after. Typing
@@ -1350,12 +1388,14 @@ async function pagePOS(el) {
     const legacy = Number(S.tax_rate) || 0;
     return legacy > 0 ? [{ name: 'Tax', rate: legacy }] : [];
   };
-  const totals = () => {
-    const gross = cart.reduce((a, l) => a + l.qty * l.unit_price, 0);
-    const taxBaseGross = cart.reduce((a, l) => a + (l.taxable ? l.qty * l.unit_price : 0), 0);
+  // Totals for a set of lines — the current cart by default, or a
+  // held cart when the held list shows what it is worth.
+  const totals = (lines = cart) => {
+    const gross = lines.reduce((a, l) => a + l.qty * l.unit_price, 0);
+    const taxBaseGross = lines.reduce((a, l) => a + (l.taxable ? l.qty * l.unit_price : 0), 0);
     const r2 = (n) => Math.round(n * 100) / 100;
     const taxesOn = (base) => taxList().map((t) => ({ ...t, amount: r2(base * (t.rate / 100)) })).filter((t) => t.amount > 0);
-    if (!cart.some((l) => l.tax_inclusive)) {
+    if (!lines.some((l) => l.tax_inclusive)) {
       const sub = gross;
       const taxes = taxesOn(taxBaseGross);
       const tax = r2(taxes.reduce((a, t) => a + t.amount, 0));
@@ -1366,7 +1406,7 @@ async function pagePOS(el) {
     // pay net + tax.
     const rateSum = taxList().reduce((a, t) => a + t.rate / 100, 0);
     let sub = 0; let taxableBase = 0; let exclusiveBase = 0; let netSum = 0;
-    for (const l of cart) {
+    for (const l of lines) {
       const net = l.qty * l.unit_price;
       netSum += net;
       if (l.taxable && l.tax_inclusive) {
@@ -1421,6 +1461,9 @@ async function pagePOS(el) {
       // (createInvoice defaults discount to 0), so a lower price is given
       // by editing the price on the line instead.
       const inv = await POST('/invoices', { customer_id: customer?.id || null, lines, payments: method ? [{ method, reference }] : [] });
+      // The sale is done: the session cart starts over, and printing
+      // this invoice's receipt will return here by itself.
+      cart.length = 0; customer = null; posCustomer = null; posReturnAfterPrint = true;
       toast('Sale ' + inv.number + ' saved'); location.hash = '#/invoices/' + inv.id;
     })));
     // Split payment: one sale paid in up to three methods (Cash + Debit +
@@ -1442,13 +1485,60 @@ async function pagePOS(el) {
         const payments = ['cash', 'debit', 'credit'].map((k) => ({ method: k, amount: Math.max(0, Number($(`#sf [name="${k}"]`, m).value) || 0) })).filter((p) => p.amount > 0);
         if (!payments.length) throw new Error('Enter at least one payment');
         const inv = await POST('/invoices', { customer_id: customer?.id || null, lines, payments });
+        cart.length = 0; customer = null; posCustomer = null; posReturnAfterPrint = true;
         closeModal(); toast('Sale ' + inv.number + ' saved'); location.hash = '#/invoices/' + inv.id;
       });
     };
+    drawHeld();
   };
-  const showCust = (c) => { customer = c; $('#cust').innerHTML = c ? `<div class="row" style="justify-content:space-between"><span><b>${esc(c.first_name)} ${esc(c.last_name)}</b> <span class="muted">${esc(c.phone)}</span></span><button class="btn sm" id="rmc">✕</button></div>` : '<button class="btn sm" id="addc">+ Attach customer</button>';
+  const showCust = (c) => { customer = c; posCustomer = c; $('#cust').innerHTML = c ? `<div class="row" style="justify-content:space-between"><span><b>${esc(c.first_name)} ${esc(c.last_name)}</b> <span class="muted">${esc(c.phone)}</span></span><button class="btn sm" id="rmc">✕</button></div>` : '<button class="btn sm" id="addc">+ Attach customer</button>';
     if ($('#rmc')) $('#rmc').onclick = () => showCust(null);
     if ($('#addc')) $('#addc').onclick = () => { const m = modal('<h2>Customer</h2><div id="pk"></div>'); customerPicker($('#pk', m), (c2) => { closeModal(); showCust(c2); }); };
+  };
+  // Held sales (owner, 2026-12-15): "Hold sale" parks the current
+  // cart — lines, quantities, edited prices and its customer — in
+  // the session's held list and opens a fresh cart for the next
+  // customer. The held list is one button with its count, always
+  // visible while it is non-empty; each entry names its customer,
+  // or the time it was held, with its item count and total.
+  // Resuming restores the sale exactly; deleting asks first.
+  const heldLabel = (h) => (h.customer ? `${h.customer.first_name || ''} ${h.customer.last_name || ''}`.trim() : '') || new Date(h.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const drawHeld = () => {
+    const box = $('#held'); if (!box) return;
+    const parts = [];
+    if (cart.length) parts.push('<button class="btn" id="hold">Hold sale</button>');
+    if (posHeld.length) parts.push(`<button class="btn" id="heldlist">Held sales (${posHeld.length})</button>`);
+    box.innerHTML = parts.length ? `<div class="row" style="margin-top:8px">${parts.join('')}</div>` : '';
+    if ($('#hold')) $('#hold').onclick = () => {
+      posHeld.push({ at: Date.now(), customer, lines: cart.splice(0, cart.length) });
+      showCust(null); draw();
+      toast('Sale held');
+    };
+    if ($('#heldlist')) $('#heldlist').onclick = () => {
+      const m = modal(`<h2>Held sales</h2>${posHeld.map((h, i) => `<div class="row" style="justify-content:space-between;margin:6px 0"><span><b>${esc(heldLabel(h))}</b> <span class="muted">${h.lines.reduce((a, l) => a + l.qty, 0)} item(s) · ${money(totals(h.lines).total)}</span></span><span class="row"><button class="btn sm primary" data-resume="${i}">Resume</button><button class="btn sm danger" data-drop="${i}">Delete</button></span></div>`).join('')}`);
+      $$('[data-resume]', m).forEach((b) => (b.onclick = () => resumeHeld(Number(b.dataset.resume))));
+      $$('[data-drop]', m).forEach((b) => (b.onclick = () => { if (!confirm('Delete this held sale?')) return; posHeld.splice(Number(b.dataset.drop), 1); closeModal(); draw(); }));
+    };
+  };
+  // Resuming a held sale restores it as the current cart. A cart
+  // already in progress is never overwritten silently: it must be
+  // held first (one explicit click in the dialog) or the resume is
+  // cancelled.
+  const resumeHeld = (i) => {
+    const take = () => {
+      const h = posHeld.splice(i, 1)[0];
+      cart.splice(0, cart.length, ...h.lines);
+      closeModal(); showCust(h.customer); draw();
+      toast('Sale resumed');
+    };
+    if (!cart.length) return take();
+    const m = modal(`<h2>Cart not empty</h2><p class="small muted">The current cart has ${cart.length} line(s). Hold it and resume the held sale, or cancel — the current cart is never replaced without asking.</p><div class="row"><button class="btn primary" id="holdresume">Hold current & resume</button><button class="btn" id="cancelresume">Cancel</button></div>`);
+    $('#cancelresume', m).onclick = () => closeModal();
+    $('#holdresume', m).onclick = () => {
+      posHeld.push({ at: Date.now(), customer, lines: cart.splice(0, cart.length) });
+      showCust(null);
+      take();
+    };
   };
   // One level at a time (owner, 2026-12-15): the picker shows only the
   // level he is choosing at — picking a category hides the category
@@ -1597,7 +1687,7 @@ async function pagePOS(el) {
   $$('[data-cat]', el).forEach((b) => (b.onclick = () => { activeCategory = b.dataset.cat; activeSubcategory = null; drawCats(); drawSubcats(); tiles(); }));
   $('#q').oninput = tiles;
   $('#q').onkeydown = (e) => { if (e.key === 'Enter') { const code = e.target.value.trim(); const hit = items.find((i) => i.barcode === code || i.sku === code || (i.serials || []).includes(code)); if (hit) { add(hit); e.target.value = ''; tiles(); } } };
-  showCust(null); drawSubcats(); tiles(); draw();
+  showCust(customer); drawSubcats(); tiles(); draw();
 }
 
 // ------------------------------------------------------------------ invoices
@@ -1707,8 +1797,19 @@ async function pageInvoice(el, id) {
     <table class="totals" style="width:280px;margin-left:auto;margin-top:8px"><tr><td>Sous-total</td><td class="right">${money(i.subtotal)}</td></tr>${i.discount ? `<tr><td>Rabais</td><td class="right">−${money(i.discount)}</td></tr>` : ''}${(i.taxes && i.taxes.length ? i.taxes : [{ name: 'Tax', rate: null, amount: i.tax }]).map((x) => `<tr><td>${esc(x.name)}${x.rate != null ? ` (${esc(x.rate)}%)` : ''}</td><td class="right">${money(x.amount)}</td></tr>`).join('')}<tr class="grand"><td>Total</td><td class="right">${money(i.total)}</td></tr><tr><td>Payé</td><td class="right">${money(i.paid)}</td></tr><tr><td><b>Solde</b></td><td class="right"><b>${money(i.balance)}</b></td></tr>${i.overpaid ? `<tr><td colspan="2" class="small">Le dépôt a dépassé le total de ${money(i.overpaid)} — ajouté au crédit en boutique du client.</td></tr>` : ''}</table>
     ${i.payments.length ? `<p class="small">Paiements : ${i.payments.map((p) => `${esc(payLabel(p.method))} ${money(p.amount)} (${dt(p.created_at)})`).join('; ')}</p>` : ''}<p class="small">${esc(S.terms)}</p></div>`;
   el.innerHTML = pageTop(`Invoice <span class="mono">${esc(i.number)}</span> ${statusPill(i.status)}`, `<button class="btn" id="printdoc">Print</button><button class="btn" id="print80">Print 80mm receipt</button>${i.balance > 0 && i.status !== 'void' ? '<button class="btn primary" id="pay">Take payment</button>' : ''}${isRole('manager') && i.status !== 'void' ? '<button class="btn" id="invdate">Change date</button><button class="btn danger" id="void">Void</button>' : ''}`) + `<div class="card">${doc()}</div>`;
-  $('#printdoc').onclick = () => printHTML(doc());
-  $('#print80').onclick = () => printHTML(receipt80(i), 'receipt80');
+  // After a till sale, printing this invoice sends the till back to
+  // the Point of Sale by itself once the print window closes — the
+  // browser's afterprint event, no timer — with the fresh cart the
+  // completed sale left behind. An invoice reached any other way
+  // (an old one reprinted from the list) stays on screen.
+  const printAndReturn = (html, cls) => {
+    printHTML(html, cls);
+    if (!posReturnAfterPrint) return;
+    posReturnAfterPrint = false;
+    window.addEventListener('afterprint', () => { location.hash = '#/pos'; }, { once: true });
+  };
+  $('#printdoc').onclick = () => printAndReturn(doc());
+  $('#print80').onclick = () => printAndReturn(receipt80(i), 'receipt80');
   if ($('#void')) $('#void').onclick = act(async () => { if (!confirm('Void this invoice? Stock from retail lines is returned.')) return; await POST(`/invoices/${i.id}/void`); pageInvoice(el, id); });
   // Change date: a sale voided and redone after midnight lands on the
   // wrong day. Moving the date moves the invoice and its payments
