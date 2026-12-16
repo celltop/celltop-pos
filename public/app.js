@@ -1278,10 +1278,34 @@ async function pagePOS(el) {
     if ($('#rmc')) $('#rmc').onclick = () => showCust(null);
     if ($('#addc')) $('#addc').onclick = () => { const m = modal('<h2>Customer</h2><div id="pk"></div>'); customerPicker($('#pk', m), (c2) => { closeModal(); showCust(c2); }); };
   };
+  // One level at a time (owner, 2026-12-15): the picker shows only the
+  // level he is choosing at — picking a category hides the category
+  // cards so the subcategories get the whole view, picking a
+  // subcategory hides that row so the models do, and picking a model
+  // leaves the products alone on screen. Which rows show is a pure
+  // function of the three selections, so the tests can pin it: cats
+  // until a category is picked, subcats until a subcategory is picked
+  // (only when the category has any), models until a model is picked
+  // (only when the subcategory has any). "All" at a level counts as
+  // picked — it goes straight to the products, like a category with
+  // no subcategories does.
+  const navShown = (category, subcategory, model, nSubs, nModels) => ({
+    cats: category === null,
+    subcats: category !== null && subcategory === null && nSubs > 0,
+    models: !!subcategory && nModels > 0 && model === null,
+  });
+  const syncNav = () => {
+    const subs = activeCategory ? posSubcategories(items, activeCategory) : [];
+    const models = activeSubcategory ? posModels(items, activeCategory, activeSubcategory) : [];
+    const shown = navShown(activeCategory, activeSubcategory, activeModel, subs.length, models.length);
+    const catsRow = $('#cats'); if (catsRow) catsRow.style.display = shown.cats ? '' : 'none';
+    const subRow = $('#subcats'); if (subRow) subRow.style.display = shown.subcats ? '' : 'none';
+    const modelRow = $('#models'); if (modelRow) modelRow.style.display = shown.models ? '' : 'none';
+  };
   // Breadcrumb over the three levels (like the shop's website flow):
   // clicking a crumb jumps back to that level; the last crumb is the
-  // current level and does nothing. The three levels also stay visible
-  // and clickable below, exactly as before.
+  // current level and does nothing. It stays on screen at every level —
+  // now that only one level shows at a time, it is the way back.
   const drawCrumbs = () => {
     const row = $('#crumbs'); if (!row) return;
     const parts = [{ label: 'All categories', level: 0 }];
@@ -1296,11 +1320,13 @@ async function pagePOS(el) {
       else if (level === 1) { activeSubcategory = null; drawSubcats(); tiles(); }
       else if (level === 2) { activeModel = null; drawModels(); tiles(); }
     }));
+    syncNav();
   };
   const drawCats = () => { $$('[data-cat]', el).forEach((b) => b.classList.toggle('sel', b.dataset.cat === activeCategory)); drawCrumbs(); };
-  // Second button row, only while a category is selected: the
-  // subcategories of that category, plus "All". Switching category resets
-  // the subcategory; switching subcategory re-renders the tiles only.
+  // Subcategory level, rebuilt while a category is selected: the
+  // subcategories of that category, plus "All" (syncNav decides whether
+  // the row is the one on screen). Switching category resets the
+  // subcategory; switching subcategory re-renders the tiles only.
   // The model row hangs off the subcategory: redrawing the subcategory
   // row resets the model selection and rebuilds the model row, so a
   // model from the old brand can never stay selected.
