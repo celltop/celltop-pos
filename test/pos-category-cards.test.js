@@ -24,10 +24,13 @@ const posJs = js.slice(js.indexOf('async function pagePOS'), js.indexOf('// ----
 test('level 1: category cards with house line icons, Lucky/Chatr on the SIM icon', () => {
   assert.match(posJs, /class="pos-cats" id="cats"/);
   assert.match(posJs, /const CAT_ICONS = \{/);
-  // One icon per cleaned category, the top-ups on the SIM icon.
-  for (const key of ["Cases:", "'Tempered Glass':", "Accessories:", "Phones:", "'Lucky/Chatr':", "Services:"]) {
+  // One icon per cleaned category, the top-ups on the SIM icon. Cases
+  // and Tempered Glass merged into 'Case/Temper' (owner, 2026-12-15):
+  // the merged card carries its own case + glass icon, first in order.
+  for (const key of ["'Case/Temper':", "Cases:", "'Tempered Glass':", "Accessories:", "Phones:", "'Lucky/Chatr':", "Services:"]) {
     assert.ok(posJs.includes(key), `CAT_ICONS missing ${key}`);
   }
+  assert.ok(posJs.indexOf("'Case/Temper'") < posJs.indexOf('Accessories:'), 'Case/Temper leads the category order');
   assert.match(posJs, /const catIcon = \(c\) => CAT_ICONS\[c\] \|\|/); // fallback icon for a later category
   // No external image anywhere in the picker: icons are inline SVG.
   assert.ok(!/pos-cat-icon[^;]*<img/.test(posJs), 'category icons must be inline SVG, not images');
@@ -49,13 +52,39 @@ test('level 1/2/3: breadcrumb, brand cards with the official gray logos, model p
   assert.match(posJs, /class="pos-pills"/);
 });
 
-test('design CSS: white 16px cards, #d92b26 selection, picker on the page background', () => {
+test('design CSS: white cards, #d92b26 selection, picker on the page background', () => {
   assert.match(css, /\.pos-picker \{ background: var\(--bg\); \}/);
-  assert.match(css, /\.pos-cat-card \{[^}]*border-radius: 16px;/);
+  assert.match(css, /\.pos-cat-card \{[^}]*border-radius: 11px;/);
   assert.match(css, /\.pos-cat-card\.sel \{ border-color: #d92b26;/);
   assert.match(css, /\.pos-brand-card\.sel \{ border-color: #d92b26;/);
   assert.match(css, /\.pos-pill\.sel \{ background: #d92b26; border-color: #d92b26; color: #fff; \}/);
   assert.match(css, /\.pos-crumb\.here \{ background: #d92b26;/);
+});
+
+test('picker runs at 2/3 scale (owner: the first design read too big)', () => {
+  // Grid columns, gaps, paddings, radii, icon and logo boxes and text
+  // are the first-deployed dimensions scaled by ~0.67, so more cards
+  // and pills fit per row. These assertions pin the scaled values.
+  assert.match(css, /\.pos-cats \{[^}]*minmax\(86px, 1fr\)[^}]*gap: 8px;/);
+  assert.match(css, /\.pos-cat-card \{[^}]*padding: 11px 6px 8px;/);
+  assert.match(css, /\.pos-cat-icon \{ height: 36px;/);
+  assert.match(css, /\.pos-cat-icon svg \{ width: 31px; height: 31px; \}/);
+  assert.match(css, /\.pos-cat-name \{[^}]*font-size: 10px;/);
+  assert.match(css, /\.pos-cat-count \{[^}]*font-size: 8px;/);
+  assert.match(css, /\.pos-brands \{[^}]*minmax\(86px, 1fr\)[^}]*gap: 8px;/);
+  assert.match(css, /\.pos-brand-card \{[^}]*border-radius: 11px; padding: 9px 6px 8px;/);
+  assert.match(css, /\.pos-brand-logo \{ height: 35px;/);
+  assert.match(css, /\.pos-wordmark \{ font-size: 13px;/);
+  assert.match(css, /\.pos-brand-count \{[^}]*font-size: 8px;/);
+  assert.match(css, /\.pos-pills \{[^}]*gap: 6px;/);
+  assert.match(css, /\.pos-pill \{[^}]*padding: 5px 11px;[^}]*font-size: 9px;/);
+  // The brand logos' width caps in the markup scale with the cards.
+  assert.ok(posJs.includes('width:min(29px,30%)'), 'Apple logo cap scaled to 2/3');
+  assert.ok(posJs.includes('width:min(100px,82%)'), 'Samsung logo cap scaled to 2/3');
+  assert.ok(posJs.includes('width:min(88px,76%)'), 'Google/Sony logo caps scaled to 2/3');
+  assert.ok(posJs.includes('width:min(105px,84%)'), 'Motorola logo cap scaled to 2/3');
+  assert.ok(posJs.includes('width:min(97px,80%)'), 'Nintendo/Microsoft logo caps scaled to 2/3');
+  assert.ok(!posJs.includes('width:min(150px,82%)'), 'old full-size logo caps are gone');
 });
 
 test('sidebar logo: the official logo as a small optimized WebP, favicon untouched', () => {

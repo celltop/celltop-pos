@@ -385,17 +385,23 @@ function saveItem(data, id = null, actor) {
     // or model can still be created by typing it, but when the value
     // already exists — trimmed and compared case-insensitively — the
     // existing spelling is reused instead of filing a near-duplicate next
-    // to it ('cases' lands in 'Cases', 'samsung' under Cases becomes
-    // 'Samsung'). The subcategory is matched inside its category, each
-    // model inside its category + subcategory, the contexts the till
+    // to it ('cases' lands in 'Case/Temper', 'samsung' under Case/Temper
+    // becomes 'Samsung'). The subcategory is matched inside its category,
+    // each model inside its category + subcategory, the contexts the till
     // files them under. Edits are never rewritten: an old value on an
     // existing item stays exactly as it is.
+    // Merged categories (owner, 2026-12-15): 'Cases' and 'Tempered Glass'
+    // became the single 'Case/Temper'. An item created under either old
+    // name is filed under the merged one, so the split categories can
+    // never grow back from a typed or imported value.
+    const CATEGORY_ALIASES = { cases: 'Case/Temper', 'tempered glass': 'Case/Temper' };
     const reuseSpelling = (value, rows) => {
       const v = String(value || '').trim();
       if (!v) return v;
       return rows.map((r) => String(r.v || '').trim()).find((x) => x && x.toLowerCase() === v.toLowerCase()) || v;
     };
     if ('category' in data) {
+      data.category = CATEGORY_ALIASES[String(data.category || '').trim().toLowerCase()] || data.category;
       data.category = reuseSpelling(data.category, all('SELECT DISTINCT category AS v FROM items WHERE active = 1'));
     }
     if ('subcategory' in data) {
@@ -1458,6 +1464,9 @@ function dailyBucket(line) {
   // accept every spelling so invoices sold under an old name keep
   // landing in the same buckets. The 'recharge' substring check matches
   // both older top-up names; 'Lucky/Chatr' is matched explicitly.
+  // 'Cases' and 'Tempered Glass' were merged into 'Case/Temper' the same
+  // evening: all three spellings fall through to Accessories here, so
+  // the merge moves nothing between the Daily columns either.
   if (line.kind === 'device' || cat === 'devices' || cat === 'phones') return 'phones';
   if (cat.includes('recharge') || cat === 'lucky/chatr' || /recharge/i.test(line.description || '')) return 'recharge';
   if (line.from_ticket) return 'repair';

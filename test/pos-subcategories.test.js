@@ -210,7 +210,7 @@ test('items keep their subcategory over HTTP, create and update', async () => {
   await login();
   const created = (await call('POST', '/api/items', { name: 'TG iPhone 13', category: 'Tempered Glass', subcategory: 'Apple', price: 15, stock: 5 })).body;
   assert.equal(created.subcategory, 'Apple');
-  assert.equal(created.category, 'Tempered Glass');
+  assert.equal(created.category, 'Case/Temper'); // 'Tempered Glass' merged into 'Case/Temper' (2026-12-15)
   const again = (await call('GET', `/api/items/${created.id}`)).body;
   assert.equal(again.subcategory, 'Apple');
   // The subcategory is editable like the category, and searchable via

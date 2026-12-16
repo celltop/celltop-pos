@@ -128,6 +128,17 @@ test('itemModels: short forms for Cases and Tempered Glass', () => {
   assert.ok(itemModels('Cases', 'Google').includes('9 Pro XL'));
 });
 
+test('itemModels: short forms for the merged Case/Temper category', () => {
+  // Cases + Tempered Glass merged into 'Case/Temper' (2026-12-15): the
+  // merged category files its models in the same short forms.
+  const apple = itemModels('Case/Temper', 'Apple');
+  assert.ok(apple.includes('15'));
+  assert.ok(apple.includes('15 Pro Max'));
+  assert.ok(!apple.includes('iPhone 15'));
+  assert.ok(itemModels('Case/Temper', 'Samsung').includes('S24'));
+  assert.ok(itemModels('Case/Temper', 'Google').includes('9 Pro XL'));
+});
+
 test('itemModels: no brand (or a brand outside the catalog) means no chips', () => {
   assert.deepEqual(itemModels('Cases', ''), []);
   assert.deepEqual(itemModels('Accessories', 'Audio'), []);
@@ -295,7 +306,7 @@ test('items keep their model over HTTP, create and update', async () => {
   const created = (await call('POST', '/api/items', { name: 'Case iPhone 15', category: 'Cases', subcategory: 'Apple', model: 'iPhone 15', price: 20, stock: 5 })).body;
   assert.equal(created.model, 'iPhone 15');
   assert.equal(created.subcategory, 'Apple');
-  assert.equal(created.category, 'Cases');
+  assert.equal(created.category, 'Case/Temper'); // 'Cases' merged into 'Case/Temper' (2026-12-15)
   const again = (await call('GET', `/api/items/${created.id}`)).body;
   assert.equal(again.model, 'iPhone 15');
   // The model is editable like the category and subcategory, and

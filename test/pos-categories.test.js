@@ -92,6 +92,11 @@ test('posCategories: unique, no empty category, cleaned set first in its fixed o
   // The renamed top-up category takes the same slot as 'Recharge'.
   const renamed = ['Services', 'Lucky/Chatr', 'Phones', 'Accessories', 'Tempered Glass', 'Cases'].map((category) => ({ category }));
   assert.deepEqual(posCategories(renamed), ['Cases', 'Tempered Glass', 'Accessories', 'Phones', 'Lucky/Chatr', 'Services']);
+  // The merged category leads: 'Case/Temper' (Cases + Tempered Glass,
+  // merged 2026-12-15) is the first card at the till, ahead of the
+  // pre-merge spellings if any item still carries one.
+  const merged = ['Services', 'Cases', 'Case/Temper', 'Accessories'].map((category) => ({ category }));
+  assert.deepEqual(posCategories(merged), ['Case/Temper', 'Cases', 'Accessories', 'Services']);
 });
 
 test('filterPosItems: "All" shows everything, category narrows it', () => {

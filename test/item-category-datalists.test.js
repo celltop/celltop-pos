@@ -215,13 +215,13 @@ test('a brand-new category and subcategory can still be created by typing them',
 test('creation guard: a case variant reuses the existing spelling (category, subcategory, model)', async () => {
   await login();
   const first = (await call('POST', '/api/items', { name: 'Case S21 FE', category: 'Cases', subcategory: 'Samsung', model: 's21 fe', price: 20, stock: 5 })).body;
-  assert.equal(first.category, 'Cases');
+  assert.equal(first.category, 'Case/Temper'); // 'Cases' merged into 'Case/Temper' (2026-12-15)
   assert.equal(first.subcategory, 'Samsung');
   assert.equal(first.model, 's21 fe'); // nothing existed yet: kept as typed
   // Same values, different case: no near-duplicates are filed — the
   // existing spellings win for all three fields.
   const variant = (await call('POST', '/api/items', { name: 'Case S21 FE bis', category: 'cases', subcategory: 'SAMSUNG', model: 'S21 FE', price: 20, stock: 5 })).body;
-  assert.equal(variant.category, 'Cases');
+  assert.equal(variant.category, 'Case/Temper');
   assert.equal(variant.subcategory, 'Samsung');
   assert.equal(variant.model, 's21 fe');
   // The guard is scoped: the same subcategory word under another
