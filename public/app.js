@@ -662,7 +662,7 @@ async function pageCustomer(el, id) {
 
 // ------------------------------------------------------------------ inventory
 async function pageInventory(el) {
-  el.innerHTML = pageTop('Inventory', `${isRole('manager') ? '<button class="btn" id="imp">Import CSV</button><button class="btn" id="count">Stock count</button><button class="btn" id="newdev">+ New device</button><button class="btn primary" id="new">+ New item</button>' : ''}`) + `
+  el.innerHTML = pageTop('Inventory', `${isRole('manager') ? '<button class="btn" id="imp">Import CSV</button><button class="btn" id="count">Stock count</button><button class="btn" id="tocreate">Items to create<span id="tocreate-n"></span></button><button class="btn" id="newdev">+ New device</button><button class="btn primary" id="new">+ New item</button>' : ''}`) + `
     <div class="card"><div class="row"><input class="grow" id="q" placeholder="Search name, SKU, barcode (scanners work here)…" autofocus>${sel('kind', [['', 'All types'], ['part', 'Parts'], ['product', 'Products'], ['device', 'Devices'], ['service', 'Services']], '')}${sel('category', [['', 'All categories']], '')}${sel('supplier', [['', 'All suppliers']], '')}<label class="check"><input type="checkbox" id="low"> Low stock only</label></div><div id="res" style="margin-top:10px"></div></div>`;
   // Categories and suppliers come from the items themselves (free-text
   // fields, like the till): the distinct non-empty values, sorted. The
@@ -725,11 +725,19 @@ async function pageInventory(el) {
     $('#newdev').onclick = () => newDevice((i) => (location.hash = '#/inventory/' + i.id));
     $('#imp').onclick = importItems(load);
     $('#count').onclick = stockCount;
+    $('#tocreate').onclick = () => itemsToCreate(load);
+    // The badge counts the products a supplier order named that are not
+    // in the inventory yet; it refreshes with the page.
+    GET('/items-to-create').then((rows) => { const b = $('#tocreate-n'); if (b && rows.length) b.textContent = ` (${rows.length})`; }).catch(() => {});
   }
   load();
 }
-async function editItem(i, done) {
+async function editItem(i, done, opts) {
   const items = await GET('/items');
+  // A caller (Items to create) can route the save elsewhere than the
+  // plain POST /items: creating the item then also receives the stock
+  // the supplier order brought in for it.
+  const customSubmit = opts && opts.submit ? opts.submit : null;
   // Category and Subcategory keep the pick-from-a-list gesture (datalist
   // inputs), but the lists are no longer whatever free text accumulated.
   // Categories: the shop's cleaned set first, in the fixed order the till
@@ -766,14 +774,14 @@ async function editItem(i, done) {
     if (!brand) return [];
     return [...new Set(MODEL_CATALOG[brand].map((n) => (category === 'Case/Temper' || category === 'Cases' || category === 'Tempered Glass' ? modelShortForm(brand, n) : n)))];
   };
-  const m = modal(`<h2>${i ? 'Edit' : 'New'} item</h2><form id="itf"><p class="small muted" style="margin-top:0">Pick the Category and Subcategory from their lists — a new Subcategory can be typed in to create it. Models are picked from the catalog for the chosen brand.</p><div class="grid g2">
+  const m = modal(`<h2>${i && i.id ? 'Edit' : 'New'} item</h2><form id="itf"><p class="small muted" style="margin-top:0">Pick the Category and Subcategory from their lists — a new Subcategory can be typed in to create it. Models are picked from the catalog for the chosen brand.</p><div class="grid g2">
     ${field('Name', inp('name', i?.name, 'required autofocus'))}${field('Type', sel('kind', [['part', 'Part'], ['product', 'Retail product'], ['device', 'Device (unique, serialized)'], ['service', 'Service / labor']], i?.kind || 'part'))}
     ${field('SKU (blank = auto)', inp('sku', i?.sku))}${field('Barcode', inp('barcode', i?.barcode))}
     ${field('Category', inp('category', i?.category, 'list="itemcats"'))}${field('Subcategory', inp('subcategory', i?.subcategory, 'list="itemsubcats"'))}<div class="field" style="grid-column:1/-1"><label>Models — check every model this item fits</label><input type="hidden" name="model" value="${esc(i?.model || '')}"><div class="row" id="modelchips" style="flex-wrap:wrap"></div></div>${field('Supplier', inp('supplier', i?.supplier ?? (S.p4c_enabled ? 'Parts4Cells' : ''), 'list="sup"'))}
     ${field('Supplier SKU', inp('supplier_sku', i?.supplier_sku))}${field('Low-stock level', inp('min_stock', i?.min_stock ?? 2, 'type="number" step="1"' + (i?.no_low_stock_alert ? ' disabled' : '')))}
     <div class="field"><label>&nbsp;</label><label class="check"><input type="checkbox" name="no_low_stock_alert" ${i?.no_low_stock_alert ? 'checked' : ''}> Don't alert when low on stock</label></div><div class="field"><label>&nbsp;</label><div class="small muted">For products you won't reorder: no low-stock alert, whatever the stock.</div></div>
     ${field('Cost', inp('cost', i?.cost ?? '', 'type="number" step="0.01"'))}${field('Price', inp('price', i?.price ?? '', 'type="number" step="0.01"'))}
-    ${i ? '' : field('Opening stock', inp('stock', 0, 'type="number"'))}<div class="field"><label>&nbsp;</label><label class="check"><input type="checkbox" name="taxable" ${i?.taxable === 0 ? '' : 'checked'}> Taxable</label></div>
+    ${i && i.id ? '' : field('Opening stock', inp('stock', 0, 'type="number"'))}<div class="field"><label>&nbsp;</label><label class="check"><input type="checkbox" name="taxable" ${i?.taxable === 0 ? '' : 'checked'}> Taxable</label></div>
     <div id="devfields" style="grid-column:1/-1;${(i?.kind || 'part') === 'device' ? '' : 'display:none'}"><div class="grid g2">
     ${field('Brand', inp('brand', i?.brand))}${field('Battery %', inp('battery_pct', i?.battery_pct ?? '', 'type="number" min="0" max="100" step="1"'))}
     ${field('Grade', sel('grade', [['', '—'], ['A', 'A — excellent'], ['B', 'B — good'], ['C', 'C — acceptable']], i?.grade || ''))}${field('Color', inp('color', i?.color))}
@@ -816,7 +824,7 @@ async function editItem(i, done) {
   // later restores the level that was there).
   const noAlert = $('[name=no_low_stock_alert]', m);
   noAlert.onchange = () => { $('[name=min_stock]', m).disabled = noAlert.checked; };
-  $('#itf', m).onsubmit = act(async (e) => { const f = form(e.target); const r = i ? await PUT('/items/' + i.id, f) : await POST('/items', f); closeModal(); done(r); });
+  $('#itf', m).onsubmit = act(async (e) => { const f = form(e.target); const r = customSubmit ? await customSubmit(f) : i ? await PUT('/items/' + i.id, f) : await POST('/items', f); closeModal(); done(r); });
 }
 // One unique device (phone, laptop): brand, model, serial, battery,
 // grade, color, storage. The server composes the name ("Apple iPhone 13
@@ -886,7 +894,7 @@ function showOrderResult(m, r) {
   $('#result', m).innerHTML = `<h3>Order ${esc(r.order_number || '')} received</h3>` +
     `<p class="small"><b>${r.received.length} item${r.received.length === 1 ? '' : 's'} received into stock.</b></p>` +
     (r.received.length ? `<p class="small">Added to stock:</p><ul>${r.received.map((x) => `<li>${esc(x.name)} — +${esc(x.qty)} (now ${esc(x.stock_after)})</li>`).join('')}</ul>` : `<p class="small">Nothing was added to stock.</p>`) +
-    (r.skipped.length ? `<p class="small">New products — not received. Create them in Inventory, then receive their quantity with Adjust stock:</p><ul>${r.skipped.map((x) => `<li>${esc(x.name)} <span class="mono">${esc(x.sku)}</span> × ${esc(x.qty)}</li>`).join('')}</ul>` : '') +
+    (r.skipped.length ? `<p class="small">New products — not received. They are waiting under “Items to create” in Inventory: create a product from that list and its quantity is received automatically.</p><ul>${r.skipped.map((x) => `<li>${esc(x.name)} <span class="mono">${esc(x.sku)}</span> × ${esc(x.qty)}</li>`).join('')}</ul>` : '') +
     `<button class="btn" data-action="close-modal">Close</button>`;
 }
 const importItems = (reload) => () => {
@@ -946,6 +954,28 @@ const importItems = (reload) => () => {
     const r = await POST('/items/import', { items }); closeModal(); toast(`Imported ${r.length} items`); reload();
   });
 };
+// "Items to create": the supplier order lines that matched no product.
+// They wait server-side (pending_items), so the list survives closing the
+// import screen; creating a product from the list pre-fills the usual
+// item form with what the order knows (name, supplier SKU, cost when the
+// file carried one, supplier) and, on save, the ordered quantity is
+// received into stock under the original order ref and the row clears.
+// Dismissing a row (✕) just takes it off the list — nothing is created.
+async function itemsToCreate(reload) {
+  const rows = await GET('/items-to-create');
+  const m = modal(`<h2>Items to create</h2><p class="small muted">Products a supplier order named that are not in the inventory yet. Create one and its ordered quantity is received into stock under that order's reference.</p><div id="tclist">${rows.length ? `<table><tr><th>Product</th><th>Supplier</th><th>Order</th><th class="right">Qty</th><th class="right">Cost</th><th></th></tr>${rows.map((p) => `<tr><td>${esc(p.name)}<div class="small muted mono">${esc(p.sku)}</div></td><td>${esc(p.supplier)}</td><td class="mono">${esc(p.ref)}</td><td class="right">${esc(p.qty)}</td><td class="right">${p.cost === null || p.cost === undefined ? '—' : money(p.cost)}</td><td class="right" style="white-space:nowrap"><button class="btn sm primary" data-create="${p.id}">Create</button> <button class="btn sm" data-dismiss="${p.id}" title="Take off this list — creates nothing">✕</button></td></tr>`).join('')}</table>` : '<div class="empty">Nothing waiting — every ordered product is in the inventory.</div>'}</div>`, { wide: true });
+  $$('[data-create]', m).forEach((b) => (b.onclick = () => {
+    const p = rows.find((x) => x.id === Number(b.dataset.create));
+    if (!p) return;
+    closeModal();
+    editItem({ name: p.name, kind: 'part', supplier: p.supplier, supplier_sku: p.sku, cost: p.cost ?? '' }, (r) => {
+      toast(r.received_qty ? `Created ${r.item.name} — ${r.received_qty} received into stock (${r.order_ref})` : `Created ${r.item.name}`);
+      if (reload) reload();
+      location.hash = '#/inventory/' + r.item.id;
+    }, { submit: (f) => POST(`/items-to-create/${p.id}/create`, f) });
+  }));
+  $$('[data-dismiss]', m).forEach((b) => (b.onclick = act(async () => { await DEL(`/items-to-create/${b.dataset.dismiss}`); closeModal(); if (reload) reload(); itemsToCreate(reload); })));
+}
 function parseCSV(text) {
   const rows = []; let row = []; let cur = ''; let q = false;
   for (let i = 0; i < text.length; i++) {

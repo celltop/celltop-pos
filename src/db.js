@@ -192,6 +192,20 @@ const MIGRATIONS = [
   `
   ALTER TABLE items ADD COLUMN on_order INTEGER NOT NULL DEFAULT 0;
   `,
+  // Supplier order lines that matched no product ("Items to create"):
+  // they wait here instead of being lost when the import result screen
+  // closes, so the shop can create the product later from the list and
+  // have the ordered quantity received at that moment, under the
+  // original order ref. One row per (supplier, supplier SKU): a later
+  // order naming the same new product refreshes the row (quantity,
+  // order ref, cost) instead of piling up duplicates.
+  `
+  CREATE TABLE pending_items (
+    id INTEGER PRIMARY KEY, supplier TEXT NOT NULL DEFAULT '', ref TEXT NOT NULL DEFAULT '',
+    name TEXT NOT NULL DEFAULT '', sku TEXT NOT NULL DEFAULT '', qty REAL NOT NULL DEFAULT 0,
+    cost REAL, created_at TEXT DEFAULT CURRENT_TIMESTAMP, updated_at TEXT DEFAULT CURRENT_TIMESTAMP);
+  CREATE UNIQUE INDEX idx_pending_items_supplier_sku ON pending_items(supplier, sku);
+  `,
 ];
 
 function migrate() {

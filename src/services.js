@@ -471,11 +471,62 @@ function importItems(items, actor) {
     try { return saveItem(it, null, actor); } catch (e) { const f = friendlyError(e); if (!f) throw e; throw new AppError(`Row ${i + 1}: ${f.message}. Nothing was imported.`); }
   }));
 }
+// The unit cost a parsed order line carries, when it carries one: the PDF
+// parsers fill unit_price; the supplier order CSV has no cost column, so
+// its lines leave this empty and nothing is invented for them.
+function lineCost(line) {
+  const c = num(line.unit_price ?? line.cost, NaN);
+  return Number.isFinite(c) && c > 0 ? money(c) : null;
+}
+// A skipped order line waits in pending_items ("Items to create"), one row
+// per supplier + supplier SKU: the same new product named by a later order
+// refreshes the row (name, order ref, quantity, cost when known) instead
+// of piling up a duplicate waiting row.
+function rememberPendingItem({ supplier, ref, name, sku, qty, cost }) {
+  const ex = get('SELECT * FROM pending_items WHERE supplier = ? AND sku = ?', supplier, sku);
+  if (ex) {
+    run('UPDATE pending_items SET name = ?, ref = ?, qty = ?, cost = COALESCE(?, cost), updated_at = CURRENT_TIMESTAMP WHERE id = ?', name, ref, qty, cost, ex.id);
+    return get('SELECT * FROM pending_items WHERE id = ?', ex.id);
+  }
+  const r = run('INSERT INTO pending_items (supplier, ref, name, sku, qty, cost) VALUES (?, ?, ?, ?, ?, ?)', supplier, ref, name, sku, qty, cost);
+  return get('SELECT * FROM pending_items WHERE id = ?', Number(r.lastInsertRowid));
+}
+function listPendingItems() {
+  return all('SELECT * FROM pending_items ORDER BY updated_at DESC, id DESC');
+}
+function dismissPendingItem(id) {
+  if (!get('SELECT 1 FROM pending_items WHERE id = ?', id)) throw notFound('Pending item');
+  run('DELETE FROM pending_items WHERE id = ?', id);
+  return { ok: true };
+}
+// Creating the product a supplier order named, from the waiting list: the
+// item is saved like any other, then the quantity that order brought in
+// is received under the order's own ref — the receipt the import could
+// not do at the time — and the waiting row goes away. Cancelling the
+// creation form never reaches here, so the row simply stays. Devices and
+// services take no received stock (a device is one serialized unit, a
+// service has no stock), so for those kinds the row just clears.
+function createItemFromPending(data, actor) {
+  const { pending_id, ...fields } = data || {};
+  return tx(() => {
+    const p = get('SELECT * FROM pending_items WHERE id = ?', pending_id);
+    if (!p) throw notFound('Pending item');
+    const created = saveItem(fields, null, actor);
+    let stockAfter = null;
+    if (created.kind !== 'device' && created.kind !== 'service' && p.qty > 0) {
+      stockAfter = adjustStock({ item_id: created.id, qty: p.qty, reason: 'Received', ref: p.ref }, actor).stock;
+    }
+    run('DELETE FROM pending_items WHERE id = ?', p.id);
+    // Re-read: the saved item predates the receipt, so its stock is stale.
+    return { item: getItem(created.id), received_qty: stockAfter === null ? 0 : p.qty, stock_after: stockAfter, order_ref: p.ref };
+  });
+}
 // Supplier order import (e.g. a MobileSentrix order PDF or an MK Mobile
 // invoice PDF): match each line to a product already in the inventory by
 // supplier SKU and add the received quantity to its stock. New products are
 // NOT created — they are listed as skipped so the shop creates them by hand
-// first. Cost and price are never changed by a receipt.
+// first, and each skipped line waits in "Items to create" (pending_items)
+// until it does. Cost and price are never changed by a receipt.
 function importSupplierOrder({ order_number = '', supplier = '', lines } = {}, actor) {
   if (!Array.isArray(lines)) throw new AppError('lines must be a list');
   const n = String(order_number || '').trim();
@@ -493,6 +544,7 @@ function importSupplierOrder({ order_number = '', supplier = '', lines } = {}, a
         throw new AppError(`Order ${ref} was already received on ${prior.first_received} (${prior.lines_received} line${prior.lines_received === 1 ? '' : 's'} received). Import refused — nothing was added to stock.`);
       }
     }
+    const supplierLabel = supplier === 'mk-mobile' ? 'MK Mobile' : 'MobileSentrix';
     const received = []; const skipped = [];
     for (const line of lines) {
       const sku = String(line.sku || '').trim();
@@ -503,7 +555,11 @@ function importSupplierOrder({ order_number = '', supplier = '', lines } = {}, a
       // received stock: only stockable parts and products can match.
       const item = get(`SELECT * FROM items WHERE active = 1 AND kind <> 'device' AND kind <> 'service' AND supplier_sku <> '' AND supplier_sku = ?`, sku)
         || get(`SELECT * FROM items WHERE active = 1 AND kind <> 'device' AND kind <> 'service' AND sku = ?`, sku);
-      if (!item) { skipped.push({ name, sku, qty }); continue; }
+      if (!item) {
+        skipped.push({ name, sku, qty });
+        rememberPendingItem({ supplier: supplierLabel, ref, name, sku, qty, cost: lineCost(line) });
+        continue;
+      }
       const after = adjustStock({ item_id: item.id, qty, reason: 'Received', ref }, actor);
       received.push({ item_id: item.id, name: item.name, sku, qty, stock_after: after.stock });
     }
@@ -1634,7 +1690,7 @@ function dashboard() {
 }
 
 module.exports = {
-  friendlyError, importItems, importSupplierOrder,
+  friendlyError, importItems, importSupplierOrder, listPendingItems, dismissPendingItem, createItemFromPending,
   AppError, getSettings, updateSettings, getTaxes, DEFAULT_SETTINGS, audit,
   searchCustomers, getCustomer, saveCustomer, addStoreCredit,
   searchItems, getItem, saveItem, deleteItem, adjustStock, setItemOnOrder, stockCount, addSerials,
