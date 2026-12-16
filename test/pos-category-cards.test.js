@@ -47,7 +47,8 @@ test('level 1: no "All" card — the level starts straight at the categories', (
   assert.ok(!/data-cat=""/.test(posJs), 'no card carries the empty category');
   // The levels below keep their own "All" (only level 1 lost it).
   assert.ok(posJs.includes("['', ...subs]"), 'subcategory All is untouched');
-  assert.ok(posJs.includes("['', ...models]"), 'model All is untouched');
+  assert.ok(posJs.includes("[['', 'All'], ...families"), 'family All is untouched');
+  assert.ok(posJs.includes("['', ...variants]"), 'variant All is untouched');
 });
 
 test('level 1/2/3: breadcrumb, brand cards with the official gray logos, model pills', () => {
@@ -79,6 +80,9 @@ test('picker runs at 2/3 scale (owner: the first design read too big)', () => {
   // Grid columns, gaps, paddings, radii, icon and logo boxes and text
   // are the first-deployed dimensions scaled by ~0.67, so more cards
   // and pills fit per row. These assertions pin the scaled values.
+  // (The model-level pills — families and variants — were later
+  // doubled back up on the owner's word; pos-model-families pins
+  // those. The base pill below is the subcategory size.)
   assert.match(css, /\.pos-cats \{[^}]*minmax\(86px, 1fr\)[^}]*gap: 8px;/);
   assert.match(css, /\.pos-cat-card \{[^}]*padding: 11px 6px 8px;/);
   assert.match(css, /\.pos-cat-icon \{ height: 36px;/);

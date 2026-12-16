@@ -1,13 +1,15 @@
 'use strict';
 // POS one level at a time (owner, 2026-12-15): the picker used to stack
-// the three levels — categories, subcategories, models — one under the
+// the levels — categories, subcategories, models — one under the
 // other. The owner wants only the level he is choosing at on screen:
 // picking a category hides the category cards so the subcategories get
-// the whole view, picking a subcategory hides that row for the models,
-// and picking a model leaves the products. The breadcrumb stays and is
-// the way back. The visibility rule is a pure helper (navShown) inside
-// pagePOS, extracted and run here like the other POS helper tests, and
-// syncNav applies it to the three rows after every redraw.
+// the whole view, picking a subcategory hides that row for the model
+// families, picking a family with variants hides that row for the
+// variants, and picking a variant leaves the products. The breadcrumb
+// stays and is the way back. The visibility rule is a pure helper
+// (navShown) inside pagePOS, extracted and run here like the other
+// POS helper tests, and syncNav applies it to the rows after every
+// redraw.
 //
 // The same file pins the brand-logo chain for Case/Temper: the owner
 // reported seeing the official brand logos only under Phones. The
@@ -65,32 +67,39 @@ const { BRAND_CATS, brandLogo, posSubcategories, navShown } = new Function(`
   return { BRAND_CATS, brandLogo, posSubcategories, navShown };
 `)();
 
-test('one level at a time: navShown truth table over the three selections', () => {
+test('one level at a time: navShown truth table over the selections', () => {
   // Nothing picked: the category cards alone.
-  assert.deepEqual(navShown(null, null, null, 0, 0), { cats: true, subcats: false, models: false });
+  assert.deepEqual(navShown(null, null, null, null, 0, 0, 0), { cats: true, subcats: false, models: false, variants: false });
   // Category picked: its level disappears, the subcategories take the view.
-  assert.deepEqual(navShown('Case/Temper', null, null, 3, 0), { cats: false, subcats: true, models: false });
-  // Subcategory picked: that row disappears, the models take the view.
-  assert.deepEqual(navShown('Case/Temper', 'Apple', null, 3, 5), { cats: false, subcats: false, models: true });
-  // Model picked: every level is gone, the products are the view.
-  assert.deepEqual(navShown('Case/Temper', 'Apple', '15', 3, 5), { cats: false, subcats: false, models: false });
-  // "All" counts as picked at both levels — straight to the products.
-  assert.deepEqual(navShown('Case/Temper', '', null, 3, 0), { cats: false, subcats: false, models: false });
-  assert.deepEqual(navShown('Phones', 'Apple', '', 4, 6), { cats: false, subcats: false, models: false });
+  assert.deepEqual(navShown('Case/Temper', null, null, null, 3, 0, 0), { cats: false, subcats: true, models: false, variants: false });
+  // Subcategory picked: that row disappears, the families take the view.
+  assert.deepEqual(navShown('Case/Temper', 'Apple', null, null, 3, 16, 0), { cats: false, subcats: false, models: true, variants: false });
+  // Family with variants picked: that row disappears, the variants take the view.
+  assert.deepEqual(navShown('Phones', 'Apple', 'iphone 13', null, 4, 10, 4), { cats: false, subcats: false, models: false, variants: true });
+  // Variant picked: every level is gone, the products are the view.
+  assert.deepEqual(navShown('Phones', 'Apple', 'iphone 13', 'iPhone 13 Pro', 4, 10, 4), { cats: false, subcats: false, models: false, variants: false });
+  // A family with a single variant sets the model itself — no variant level.
+  assert.deepEqual(navShown('Case/Temper', 'Apple', '13', '13', 3, 16, 1), { cats: false, subcats: false, models: false, variants: false });
+  // "All" counts as picked at every level — straight to the products.
+  assert.deepEqual(navShown('Case/Temper', '', null, null, 3, 0, 0), { cats: false, subcats: false, models: false, variants: false });
+  assert.deepEqual(navShown('Phones', 'Apple', '', '', 4, 6, 0), { cats: false, subcats: false, models: false, variants: false });
+  assert.deepEqual(navShown('Phones', 'Apple', 'iphone 13', '', 4, 10, 4), { cats: false, subcats: false, models: false, variants: false });
   // A category with no subcategories goes straight to its products.
-  assert.deepEqual(navShown('Services', null, null, 0, 0), { cats: false, subcats: false, models: false });
+  assert.deepEqual(navShown('Services', null, null, null, 0, 0, 0), { cats: false, subcats: false, models: false, variants: false });
   // A subcategory with no models goes straight to its products too.
-  assert.deepEqual(navShown('Accessories', 'Cables', null, 6, 0), { cats: false, subcats: false, models: false });
+  assert.deepEqual(navShown('Accessories', 'Cables', null, null, 6, 0, 0), { cats: false, subcats: false, models: false, variants: false });
 });
 
-test('one level at a time: syncNav drives the three rows and runs on every redraw', () => {
+test('one level at a time: syncNav drives the rows and runs on every redraw', () => {
   assert.match(posJs, /const syncNav = \(\) => \{/);
   assert.match(posJs, /catsRow\.style\.display = shown\.cats \? '' : 'none'/);
   assert.match(posJs, /subRow\.style\.display = shown\.subcats \? '' : 'none'/);
   assert.match(posJs, /modelRow\.style\.display = shown\.models \? '' : 'none'/);
-  // drawCrumbs is called by drawCats and drawModels (and drawSubcats
-  // ends in drawModels), so ending drawCrumbs with syncNav re-applies
-  // the visibility after every click and every crumb jump.
+  assert.match(posJs, /variantRow\.style\.display = shown\.variants \? '' : 'none'/);
+  // drawCrumbs is called by drawCats and drawVariants (and drawSubcats
+  // ends in drawFamilies, which ends in drawVariants), so ending
+  // drawCrumbs with syncNav re-applies the visibility after every
+  // click and every crumb jump.
   const crumbs = extractBlock(posJs, 'drawCrumbs');
   assert.ok(crumbs.includes('syncNav();'), 'drawCrumbs re-applies the level visibility');
   // The breadcrumb itself is never hidden — it is the way back.

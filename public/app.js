@@ -1074,7 +1074,55 @@ async function pagePOS(el) {
   const genValue = (g) => (/^x[rs]?$/i.test(g) ? 10 : /^se$/i.test(g) ? 0 : Number(g) || Number((String(g).match(/\d+/) || [0])[0]) || 0);
   // Model buttons newest first: 17, 16, … 11, XR/XS/X, 8, 7, SE.
   const modelCompare = (a, b) => genValue(b) - genValue(a) || a.localeCompare(b);
-  const posModels = (list, category, subcategory) => (!category || !subcategory ? [] : [...new Set(list.filter((i) => (i.category || '').trim() === category && (i.subcategory || '').trim() === subcategory).flatMap(itemModels))].sort(modelCompare));
+  // The models are derived from the sellable items only: a sold
+  // device (stock 0 — one unit, one serial, gone for good) must not
+  // create a model button, a family or a variant at the till, even
+  // though the device itself stays in the Inventory. Other kinds
+  // keep showing at stock 0: their stock can be replenished.
+  const posModels = (list, category, subcategory) => (!category || !subcategory ? [] : [...new Set(list.filter((i) => !(i.kind === 'device' && i.stock <= 0) && (i.category || '').trim() === category && (i.subcategory || '').trim() === subcategory).flatMap(itemModels))].sort(modelCompare));
+  // Models group into families (owner, 2026-12-15): after the brand he
+  // wants the generations first — 7, 8, X, 12, 13 — and only a family
+  // that really has variants opens one more level with them (13 → 13,
+  // 13 Mini, 13 Pro, 13 Pro Max). The family of a model is its base:
+  // the generation token, with the brand word in front for the full
+  // names (iPhone 13 Pro Max → iPhone 13, Galaxy S21 Ultra → Galaxy
+  // S21, S21+ → S21, Note 20 Ultra → Note 20, XS Max → XS). Anything
+  // the base cannot be read from stays its own family rather than
+  // being grouped on a guess: combined values that name several
+  // models in one string ("A16/A17", the Pixel 9/10/11 Pro XL glass),
+  // and names with no generation token ("edge 5g", "hoco").
+  const modelFamily = (model) => {
+    const m = String(model || '').trim();
+    if (!m || m.includes('/')) return { key: m.toLowerCase(), label: m };
+    const t = m.split(/\s+/);
+    const head = t[0].toLowerCase();
+    let gen = null;
+    if (head === 'iphone' || head === 'galaxy' || head === 'pixel' || head === 'note') gen = t[1] || null;
+    else if (/^s\d+$/.test(head.replace(/\+$/, '')) || /^a\d+$/.test(head) || /^\d+[a-z]?$/.test(head) || /^(x|xr|xs|se)$/.test(head)) gen = t[0];
+    if (!gen) return { key: m.toLowerCase(), label: m };
+    const branded = head === 'iphone' || head === 'galaxy' || head === 'pixel' || head === 'note';
+    const label = branded ? `${t[0]} ${gen}` : gen.replace(/\+$/, '');
+    return { key: label.toLowerCase(), label };
+  };
+  // The families of one subcategory, newest first, each with its
+  // variant models in shelf order (base first, then Mini / Pro /
+  // Pro Max / Plus / Ultra / FE). A family with a single variant is
+  // labelled by that model itself: its tile goes straight to the
+  // products, no empty variant level in between.
+  const posFamilies = (list, category, subcategory) => {
+    const byKey = new Map();
+    for (const m of posModels(list, category, subcategory)) {
+      const f = modelFamily(m);
+      if (!byKey.has(f.key)) byKey.set(f.key, { key: f.key, label: f.label, variants: [] });
+      byKey.get(f.key).variants.push(m);
+    }
+    const families = [...byKey.values()];
+    for (const f of families) {
+      f.variants.sort(modelCompare);
+      if (f.variants.length === 1) f.label = f.variants[0];
+    }
+    return families.sort((a, b) => modelCompare(a.label, b.label));
+  };
   // Category card icons: the line icons from the shop's validated
   // preview (drawn in-house, no external image). A category created
   // later falls back to the tag icon.
@@ -1125,7 +1173,10 @@ async function pagePOS(el) {
     // still lists it, and other out-of-stock items still show (their
     // stock can be replenished). Scanning a sold IMEI still reaches add(),
     // which refuses it with a toast.
-    return list.filter((i) => !(i.kind === 'device' && i.stock <= 0) && (!category || (i.category || '').trim() === category) && (!subcategory || (i.subcategory || '').trim() === subcategory) && (!model || itemModels(i).includes(model)) && (!q || `${i.name} ${i.sku} ${i.barcode} ${i.category} ${(i.serials || []).join(' ')}`.toLowerCase().includes(q)));
+    // The model filter is one model name, or the list of a family's
+    // variants when "All" is pressed at the variant level (the item
+    // then matches if it fits any of the family's models).
+    return list.filter((i) => !(i.kind === 'device' && i.stock <= 0) && (!category || (i.category || '').trim() === category) && (!subcategory || (i.subcategory || '').trim() === subcategory) && (!model || (Array.isArray(model) ? itemModels(i).some((m) => model.includes(m)) : itemModels(i).includes(model))) && (!q || `${i.name} ${i.sku} ${i.barcode} ${i.category} ${(i.serials || []).join(' ')}`.toLowerCase().includes(q)));
   };
   // null = nothing pressed yet at that level: no button looks selected
   // and no products show until he chooses. Level 1 has no "All" card
@@ -1134,13 +1185,18 @@ async function pagePOS(el) {
   // sellable inventory. ('' = "All" pressed survives at levels 2 and 3.)
   let activeCategory = null;
   let activeSubcategory = null;
+  // null = no family pressed yet: the model level shows the families.
+  // '' = "All" families pressed. A family with one variant sets the
+  // model itself and goes straight to the products; a family with
+  // several leaves the model null until a variant is pressed.
+  let activeFamily = null;
   // null = no model pressed yet: products stay hidden until a model (or
   // "All") is chosen, so the screen is never a wall of tiles to scan.
   // '' = "All" pressed. A search query always shows its matches.
   let activeModel = null;
   const categories = posCategories(items);
   el.innerHTML = pageTop('Point of sale') + `<div class="pos"><div class="card pos-picker">
-      <input id="q" placeholder="Scan barcode / IMEI or search products…" autofocus><div class="pos-crumbs" id="crumbs"></div><div class="pos-cats" id="cats">${categories.map((c) => `<button class="pos-cat-card${c === activeCategory ? ' sel' : ''}" data-cat="${esc(c)}"><span class="pos-cat-icon">${catIcon(c)}</span><span class="pos-cat-name">${esc(c)}</span><span class="pos-cat-count">${catCount(c)}</span></button>`).join('')}</div><div id="subcats"></div><div id="models"></div><div class="tiles" id="tiles" style="margin-top:10px"></div></div>
+      <input id="q" placeholder="Scan barcode / IMEI or search products…" autofocus><div class="pos-crumbs" id="crumbs"></div><div class="pos-cats" id="cats">${categories.map((c) => `<button class="pos-cat-card${c === activeCategory ? ' sel' : ''}" data-cat="${esc(c)}"><span class="pos-cat-icon">${catIcon(c)}</span><span class="pos-cat-name">${esc(c)}</span><span class="pos-cat-count">${catCount(c)}</span></button>`).join('')}</div><div id="subcats"></div><div id="models"></div><div id="variants"></div><div class="tiles" id="tiles" style="margin-top:10px"></div></div>
     <div class="card"><h2>Sale</h2><div id="cust"></div><div class="hr"></div><div id="cart"></div></div></div>`;
   const tiles = () => {
     // No products before a model is pressed (when this subcategory has
@@ -1155,7 +1211,14 @@ async function pagePOS(el) {
         : hasModels && activeModel === null ? 'Pick a model above to see the products.' : '';
       if (prompt) { $('#tiles').innerHTML = `<div class="muted">${prompt}</div>`; return; }
     }
-    const list = filterPosItems(items, $('#q').value, activeCategory || '', activeSubcategory || '', activeModel || '').slice(0, 60);
+    // The model filter: the pressed variant, or — when "All" is
+    // pressed at the variant level — every variant of the family, so
+    // the whole family shows. No model pressed yet filters nothing
+    // (the prompt above has already hidden the products, and a search
+    // still shows its matches across the subcategory).
+    const famNow = activeFamily ? posFamilies(items, activeCategory, activeSubcategory).find((f) => f.key === activeFamily) : null;
+    const modelArg = activeModel === null ? '' : activeModel || (famNow && famNow.variants.length > 1 ? famNow.variants : '');
+    const list = filterPosItems(items, $('#q').value, activeCategory || '', activeSubcategory || '', modelArg).slice(0, 60);
     // Sold devices never reach the tiles (filterPosItems hides them);
     // add() and the server still refuse one that is scanned in.
     $('#tiles').innerHTML = list.map((i) => `<button class="tile" data-id="${i.id}"><b>${esc(i.name)}</b><span class="muted small">${money(i.price)}${i.kind !== 'service' ? ` · ${i.stock} left` : ''}</span></button>`).join('') || '<div class="muted">No match</div>';
@@ -1281,44 +1344,58 @@ async function pagePOS(el) {
   // One level at a time (owner, 2026-12-15): the picker shows only the
   // level he is choosing at — picking a category hides the category
   // cards so the subcategories get the whole view, picking a
-  // subcategory hides that row so the models do, and picking a model
-  // leaves the products alone on screen. Which rows show is a pure
-  // function of the three selections, so the tests can pin it: cats
+  // subcategory hides that row so the families do, picking a family
+  // with variants hides that row for the variants, and picking a
+  // variant leaves the products alone on screen. Which rows show is a
+  // pure function of the selections, so the tests can pin it: cats
   // until a category is picked, subcats until a subcategory is picked
-  // (only when the category has any), models until a model is picked
-  // (only when the subcategory has any). "All" at a level counts as
-  // picked — it goes straight to the products, like a category with
-  // no subcategories does.
-  const navShown = (category, subcategory, model, nSubs, nModels) => ({
+  // (only when the category has any), families until a family is
+  // picked (only when the subcategory has models), variants until a
+  // variant is picked (only when the family has several). "All" at a
+  // level counts as picked — it goes straight to the products, like a
+  // category with no subcategories, or a family with one variant, does.
+  const navShown = (category, subcategory, family, model, nSubs, nModels, nVariants) => ({
     cats: category === null,
     subcats: category !== null && subcategory === null && nSubs > 0,
-    models: !!subcategory && nModels > 0 && model === null,
+    models: !!subcategory && nModels > 0 && family === null,
+    variants: !!subcategory && !!family && nVariants > 1 && model === null,
   });
   const syncNav = () => {
     const subs = activeCategory ? posSubcategories(items, activeCategory) : [];
     const models = activeSubcategory ? posModels(items, activeCategory, activeSubcategory) : [];
-    const shown = navShown(activeCategory, activeSubcategory, activeModel, subs.length, models.length);
+    const fam = activeFamily ? posFamilies(items, activeCategory, activeSubcategory).find((f) => f.key === activeFamily) : null;
+    const shown = navShown(activeCategory, activeSubcategory, activeFamily, activeModel, subs.length, models.length, fam ? fam.variants.length : 0);
     const catsRow = $('#cats'); if (catsRow) catsRow.style.display = shown.cats ? '' : 'none';
     const subRow = $('#subcats'); if (subRow) subRow.style.display = shown.subcats ? '' : 'none';
     const modelRow = $('#models'); if (modelRow) modelRow.style.display = shown.models ? '' : 'none';
+    const variantRow = $('#variants'); if (variantRow) variantRow.style.display = shown.variants ? '' : 'none';
   };
-  // Breadcrumb over the three levels (like the shop's website flow):
+  // Breadcrumb over the levels (like the shop's website flow):
   // clicking a crumb jumps back to that level; the last crumb is the
   // current level and does nothing. It stays on screen at every level —
-  // now that only one level shows at a time, it is the way back.
+  // now that only one level shows at a time, it is the way back. A
+  // family with a single variant is its own last crumb (its tile went
+  // straight to the products); a family with several gets a variant
+  // crumb after it.
   const drawCrumbs = () => {
     const row = $('#crumbs'); if (!row) return;
+    const fam = activeFamily ? posFamilies(items, activeCategory, activeSubcategory).find((f) => f.key === activeFamily) : null;
     const parts = [{ label: 'All categories', level: 0 }];
     if (activeCategory !== null) parts.push({ label: activeCategory || 'All', level: 1 });
     if (activeCategory !== null && activeSubcategory !== null) parts.push({ label: activeSubcategory || 'All', level: 2 });
-    if (activeSubcategory !== null && activeModel !== null) parts.push({ label: activeModel || 'All', level: 3 });
+    if (activeSubcategory !== null && activeFamily !== null) parts.push({ label: activeFamily === '' ? 'All' : (fam ? fam.label : activeFamily), level: 3 });
+    if (fam && fam.variants.length > 1 && activeModel !== null) parts.push({ label: activeModel || 'All', level: 4 });
     row.innerHTML = parts.map((p, i) => `${i ? '<span class="pos-crumb-sep">›</span>' : ''}<button class="pos-crumb${i === parts.length - 1 ? ' here' : ''}" data-crumb="${p.level}">${esc(p.label)}</button>`).join('');
     $$('[data-crumb]', el).forEach((b) => (b.onclick = () => {
       const level = Number(b.dataset.crumb);
       if (level === parts.length - 1) return;
-      if (level === 0) { activeCategory = null; activeSubcategory = null; drawCats(); drawSubcats(); tiles(); }
-      else if (level === 1) { activeSubcategory = null; drawSubcats(); tiles(); }
-      else if (level === 2) { activeModel = null; drawModels(); tiles(); }
+      if (level === 0) { activeCategory = null; activeSubcategory = null; activeFamily = null; activeModel = null; drawCats(); drawSubcats(); tiles(); }
+      else if (level === 1) { activeSubcategory = null; activeFamily = null; activeModel = null; drawSubcats(); tiles(); }
+      else if (level === 2) { activeFamily = null; activeModel = null; drawFamilies(); tiles(); }
+      else if (level === 3) {
+        if (fam && fam.variants.length > 1) { activeModel = null; drawVariants(); tiles(); }
+        else { activeFamily = null; activeModel = null; drawFamilies(); tiles(); }
+      }
     }));
     syncNav();
   };
@@ -1327,18 +1404,21 @@ async function pagePOS(el) {
   // subcategories of that category, plus "All" (syncNav decides whether
   // the row is the one on screen). Switching category resets the
   // subcategory; switching subcategory re-renders the tiles only.
-  // The model row hangs off the subcategory: redrawing the subcategory
-  // row resets the model selection and rebuilds the model row, so a
-  // model from the old brand can never stay selected.
+  // The family row hangs off the subcategory: redrawing the subcategory
+  // row resets the family and model selections and rebuilds the family
+  // row, so a model from the old brand can never stay selected.
   // What a brand card counts: its models when it has any, else its items.
   const subCount = (s) => {
-    if (!s) { const n = items.filter((i) => (i.category || '').trim() === activeCategory).length; return `${n} item${n === 1 ? '' : 's'}`; }
+    // The counts follow the same sellable-only rule as the models:
+    // a sold device counts for nothing at the till.
+    if (!s) { const n = items.filter((i) => !(i.kind === 'device' && i.stock <= 0) && (i.category || '').trim() === activeCategory).length; return `${n} item${n === 1 ? '' : 's'}`; }
     const models = posModels(items, activeCategory, s).length;
     if (models) return `${models} model${models === 1 ? '' : 's'}`;
-    const n = items.filter((i) => (i.category || '').trim() === activeCategory && (i.subcategory || '').trim() === s).length;
+    const n = items.filter((i) => !(i.kind === 'device' && i.stock <= 0) && (i.category || '').trim() === activeCategory && (i.subcategory || '').trim() === s).length;
     return `${n} item${n === 1 ? '' : 's'}`;
   };
   const drawSubcats = () => {
+    activeFamily = null;
     activeModel = null;
     const row = $('#subcats'); if (!row) return;
     const subs = activeCategory ? posSubcategories(items, activeCategory) : [];
@@ -1349,17 +1429,43 @@ async function pagePOS(el) {
       row.innerHTML = `<div class="pos-pills">${['', ...subs].map((s) => `<button class="pos-pill${s === activeSubcategory ? ' sel' : ''}" data-sub="${esc(s)}">${s ? esc(s) : 'All'}</button>`).join('')}</div>`;
     }
     $$('[data-sub]', el).forEach((b) => (b.onclick = () => { activeSubcategory = b.dataset.sub; drawSubcats(); tiles(); }));
-    drawModels();
+    drawFamilies();
   };
-  // Model row, only while a subcategory is selected: one button per
-  // model value, newest first, plus "All". A grouped item appears
-  // under each of its models. Products appear only after a model (or
-  // "All") is pressed.
-  const drawModels = () => {
+  // Family row, only while a subcategory is selected: one big pill
+  // per family, newest first, plus "All". A grouped item appears
+  // under each of its models, so it counts in every family it fits.
+  // Pressing a family with a single variant presses that model too —
+  // straight to the products; a family with several opens the variant
+  // row below. Products appear only after a model (or "All") is
+  // pressed. The model-level pills run at double the subcategory
+  // pills' size (owner, 2026-12-15: the 2/3 scale read too small for
+  // the level he taps through all day).
+  const drawFamilies = () => {
     const row = $('#models'); if (!row) return;
-    const models = activeSubcategory ? posModels(items, activeCategory, activeSubcategory) : [];
-    row.innerHTML = models.length ? `<div class="pos-pills">${['', ...models].map((s) => `<button class="pos-pill${s === activeModel ? ' sel' : ''}" data-model="${esc(s)}">${s ? esc(s) : 'All'}</button>`).join('')}</div>` : '';
-    $$('[data-model]', el).forEach((b) => (b.onclick = () => { activeModel = b.dataset.model; drawModels(); tiles(); }));
+    const families = activeSubcategory ? posFamilies(items, activeCategory, activeSubcategory) : [];
+    const pills = [['', 'All'], ...families.map((f) => [f.key, f.label])];
+    row.innerHTML = families.length ? `<div class="pos-pills pos-pills-lg">${pills.map(([k, label]) => `<button class="pos-pill pos-pill-lg${k === activeFamily ? ' sel' : ''}" data-family="${esc(k)}">${esc(label)}</button>`).join('')}</div>` : '';
+    $$('[data-family]', el).forEach((b) => (b.onclick = () => {
+      activeFamily = b.dataset.family;
+      if (!activeFamily) activeModel = '';
+      else {
+        const fam = families.find((f) => f.key === activeFamily);
+        activeModel = fam && fam.variants.length === 1 ? fam.variants[0] : null;
+      }
+      drawFamilies(); tiles();
+    }));
+    drawVariants();
+  };
+  // Variant row, only while a family with several variants is
+  // selected: one big pill per variant model, base first, plus "All"
+  // (the whole family). Pressing one leaves the products alone on
+  // screen.
+  const drawVariants = () => {
+    const row = $('#variants'); if (!row) return;
+    const fam = activeFamily ? posFamilies(items, activeCategory, activeSubcategory).find((f) => f.key === activeFamily) : null;
+    const variants = fam && fam.variants.length > 1 ? fam.variants : [];
+    row.innerHTML = variants.length ? `<div class="pos-pills pos-pills-lg">${['', ...variants].map((s) => `<button class="pos-pill pos-pill-lg${s === activeModel ? ' sel' : ''}" data-model="${esc(s)}">${s ? esc(s) : 'All'}</button>`).join('')}</div>` : '';
+    $$('[data-model]', el).forEach((b) => (b.onclick = () => { activeModel = b.dataset.model; drawVariants(); tiles(); }));
     drawCrumbs();
   };
   $$('[data-cat]', el).forEach((b) => (b.onclick = () => { activeCategory = b.dataset.cat; activeSubcategory = null; drawCats(); drawSubcats(); tiles(); }));

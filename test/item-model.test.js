@@ -179,15 +179,20 @@ test('filterPosItems: model combines with the text search', () => {
 
 test('pagePOS renders the model row under the subcategory row', () => {
   // Third row, empty until a subcategory is selected: the buttons are
-  // derived from that subcategory's items, "All" first.
+  // the model families derived from that subcategory's items, "All"
+  // first; a family with several variants opens the variant row
+  // under it (same pills, one per variant model).
   assert.match(posJs, /id="models"/);
+  assert.match(posJs, /id="variants"/);
   assert.match(posJs, /activeSubcategory \? posModels\(items, activeCategory, activeSubcategory\) : \[\]/);
-  assert.match(posJs, /\['', \.\.\.models\]\.map\(\(s\) => `<button class="pos-pill\$\{s === activeModel \? ' sel' : ''\}" data-model=/);
+  assert.match(posJs, /\[\['', 'All'\], \.\.\.families\.map\(\(f\) => \[f\.key, f\.label\]\)\]/);
+  assert.match(posJs, /<button class="pos-pill pos-pill-lg\$\{k === activeFamily \? ' sel' : ''\}" data-family=/);
+  assert.match(posJs, /\['', \.\.\.variants\]\.map\(\(s\) => `<button class="pos-pill pos-pill-lg\$\{s === activeModel \? ' sel' : ''\}" data-model=/);
   assert.match(posJs, />\$\{s \? esc\(s\) : 'All'\}<\/button>/);
   // The row is drawn on load (empty: no subcategory selected yet).
   assert.match(posJs, /showCust\(null\); drawSubcats\(\); tiles\(\); draw\(\);/);
-  // Clicking a model selects it, marks it active and re-renders.
-  assert.match(posJs, /activeModel = b\.dataset\.model; drawModels\(\); tiles\(\);/);
+  // Clicking a variant selects it, marks it active and re-renders.
+  assert.match(posJs, /activeModel = b\.dataset\.model; drawVariants\(\); tiles\(\);/);
   // "All" is active by default at all three levels.
   assert.match(posJs, /let activeCategory = null;/);
   assert.match(posJs, /let activeSubcategory = null;/);
@@ -197,12 +202,13 @@ test('pagePOS renders the model row under the subcategory row', () => {
 });
 
 test('pagePOS: switching subcategory resets the model and redraws its row', () => {
-  // The model row hangs off the subcategory: redrawing the subcategory
-  // row resets the model selection and rebuilds the model row, so a
-  // model from the old brand can never stay selected.
+  // The family row hangs off the subcategory: redrawing the subcategory
+  // row resets the family and model selections and rebuilds the family
+  // row, so a model from the old brand can never stay selected.
   const drawSubcats = extractBlockArrow(posJs, 'drawSubcats');
+  assert.match(drawSubcats, /activeFamily = null;/);
   assert.match(drawSubcats, /activeModel = null;/);
-  assert.match(drawSubcats, /drawModels\(\);/);
+  assert.match(drawSubcats, /drawFamilies\(\);/);
 });
 
 test('item form: Category and Subcategory are datalist inputs, Model is a chips picker', () => {

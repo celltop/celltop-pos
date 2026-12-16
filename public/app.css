@@ -209,6 +209,10 @@ tr.overdue td:first-child { box-shadow: inset 3px 0 var(--danger); }
 .pos-pill:hover { border-color: #d92b26; color: #d92b26; }
 .pos-pill.sel { background: #d92b26; border-color: #d92b26; color: #fff; }
 .pos-pill.sel:hover { color: #fff; }
+/* Model families and variants run at double the subcategory pills:
+   the level he taps through all day read too small at 2/3 scale. */
+.pos-pills-lg { gap: 12px; }
+.pos-pill-lg { padding: 10px 22px; font-size: 18px; }
 .totals td { border: 0; padding: 4px 10px; }
 .totals .grand td { font-size: 18px; font-weight: 700; border-top: 1px solid var(--line); padding-top: 8px; }
 /* POS cart: one article = description on its own line, then price / qty /
