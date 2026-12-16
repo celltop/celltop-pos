@@ -24,6 +24,11 @@
 // "17 Pro Max" button in Phones → Apple with none in stock, from a
 // sold device whose product tile was already hidden. A product at
 // stock 0 still creates its model (it can be reordered).
+//
+// The e line (owner, 2026-12-15, after lot 42): a name segment that
+// glues the letter "e" to its generation ("16e", "17e") is that
+// family's e variant — its tile reads "16e" and sits right after
+// the base variant, before Mini/Pro.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -238,6 +243,31 @@ test('variants from real names: family 13 opens 13 / 13 Pro / 13 Pro Max', () =>
   assert.deepEqual(underVariant(REAL_CT, 'Apple', '13', '13'), [
     'Case iphone 13/14/15', 'OTTER defender 13/14/15', 'iPhone 13/13p/14/16e/17e  Tempered Glass',
   ]);
+});
+
+test('variants from real names: the e line — 16e under 16, 17e under 17, right after the base', () => {
+  // The owner's catch (2026-12-15, after lot 42): Case/Temper →
+  // Apple → 16 showed 16 / 16 Pro / 16 Pro Max / 16 Plus but no
+  // 16e, and family 17 had no 17e either — the parser did not know
+  // the "e" glued to the generation in the names ("Case iPhone 16e
+  // / iPhone 17e", the shared tempered glass). The e variant sits
+  // right after the base tile, before Mini/Pro.
+  const apple = posFamilies(REAL_CT, 'Case/Temper', 'Apple');
+  assert.deepEqual(apple.find((f) => f.key === '16').variants, ['16', '16e', '16 Pro', '16 Pro Max', '16 Plus']);
+  assert.deepEqual(apple.find((f) => f.key === '17').variants, ['17', '17e', '17 Pro', '17 Pro Max', '17 Air']);
+  // The two real items that carry the e models: each sits under the
+  // e variant of BOTH families its name covers (one variant per
+  // family, like every grouped name).
+  assert.deepEqual(underVariant(REAL_CT, 'Apple', '16', '16e'), [
+    'Case  iPhone 16e / iPhone 17e', 'iPhone 13/13p/14/16e/17e  Tempered Glass',
+  ]);
+  assert.deepEqual(underVariant(REAL_CT, 'Apple', '17', '17e'), [
+    'Case  iPhone 16e / iPhone 17e', 'iPhone 13/13p/14/16e/17e  Tempered Glass',
+  ]);
+  // The shared glass keeps its old homes in its other families: its
+  // 13 and 14 segments carry no readable suffix, so base as before.
+  assert.ok(underVariant(REAL_CT, 'Apple', '13', '13').includes('iPhone 13/13p/14/16e/17e  Tempered Glass'));
+  assert.ok(underVariant(REAL_CT, 'Apple', '14', '14').includes('iPhone 13/13p/14/16e/17e  Tempered Glass'));
 });
 
 test('variants from real names: Samsung S21 and Note 20, shelf order', () => {

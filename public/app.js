@@ -1174,10 +1174,13 @@ async function pagePOS(el) {
     return SUFFIX_WORDS[tokens[i + 1]] || null;
   };
   // The suffix stuck to the generation inside one token, if any
-  // ("11pro" → "Pro", "13p" → "Pro", "14+" → "PLUS"). A remainder
-  // that is no suffix ("16e", "5s") means the token names another
-  // model, not this generation with a variant.
-  const suffixAttached = (rest) => (rest === 'promax' ? 'Pro Max' : rest === 'p' ? 'Pro' : rest === '+' ? 'PLUS' : SUFFIX_WORDS[rest] || null);
+  // ("11pro" → "Pro", "13p" → "Pro", "14+" → "PLUS"). The "e" of the
+  // iPhone e line ("16e", "17e") is no word suffix either: the tile
+  // keeps the letter glued to the generation, so it comes back as
+  // the marker "E" and itemFamilyVariant spells it onto the base.
+  // A remainder that is no suffix ("5s") means the token names
+  // another model, not this generation with a variant.
+  const suffixAttached = (rest) => (rest === 'promax' ? 'Pro Max' : rest === 'p' ? 'Pro' : rest === '+' ? 'PLUS' : rest === 'e' ? 'E' : SUFFIX_WORDS[rest] || null);
   // The variant of one item inside one family, read off the item's
   // NAME (owner, 2026-12-15): in Case/Temper the model field holds
   // only the generation, so the variant lives in the product name —
@@ -1198,17 +1201,20 @@ async function pagePOS(el) {
       if (t === family.gen) suffix = suffixAfter(tokens, k);
       else if (t.length > family.gen.length && t.startsWith(family.gen)) {
         suffix = suffixAttached(t.slice(family.gen.length));
-        if (!suffix) continue; // "16e", "5s": another model, keep looking
+        if (!suffix) continue; // "5s": another model, keep looking
       } else continue;
       if (!suffix) return base;
+      if (suffix === 'E') return `${base}e`;
       if (suffix === 'PLUS') return family.gen.startsWith('s') ? `${base}+` : `${base} Plus`;
       return `${base} ${suffix}`;
     }
     return base;
   };
-  // Variant tiles in shelf order: the base first, then Mini, Pro,
-  // Pro Max, Plus, Ultra, FE (Air, XL and Max after those).
-  const VARIANT_ORDER = ['Mini', 'Pro', 'Pro Max', 'Plus', 'Ultra', 'FE', 'Air', 'XL', 'Max'];
+  // Variant tiles in shelf order: the base first, then the e model
+  // (its label is the base with "e" glued on, so the suffix read
+  // off it is "e"), Mini, Pro, Pro Max, Plus, Ultra, FE (Air, XL
+  // and Max after those).
+  const VARIANT_ORDER = ['e', 'Mini', 'Pro', 'Pro Max', 'Plus', 'Ultra', 'FE', 'Air', 'XL', 'Max'];
   const variantRank = (label, base) => {
     if (label === base) return 0;
     const s = label.slice(base.length).trim();
