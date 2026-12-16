@@ -65,6 +65,9 @@ main { padding: 22px 28px 60px; min-width: 0; }
 .btn.danger { color: var(--danger); }
 .btn.sm { padding: 4px 8px; font-size: 12px; }
 .btn:disabled { opacity: .5; cursor: default; }
+#tocreate { position: relative; }
+.tocreate-badge { position: absolute; top: -8px; right: -8px; min-width: 20px; height: 20px; padding: 0 5px; box-sizing: border-box; border-radius: 999px; background: #fa3e3e; color: #fff; font-size: 12px; font-weight: 700; line-height: 20px; text-align: center; box-shadow: 0 1px 3px rgba(0,0,0,.35); z-index: 1; pointer-events: none; }
+.tocreate-badge:empty { display: none; }
 .supfind { position: relative; display: inline-flex; }
 .supmenu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 60; min-width: 190px; padding: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); }
 .supmenu a { display: block; padding: 8px 10px; border-radius: 6px; color: var(--ink); font-weight: 600; white-space: nowrap; }

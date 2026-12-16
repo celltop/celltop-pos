@@ -662,7 +662,7 @@ async function pageCustomer(el, id) {
 
 // ------------------------------------------------------------------ inventory
 async function pageInventory(el) {
-  el.innerHTML = pageTop('Inventory', `${isRole('manager') ? '<button class="btn" id="imp">Import CSV</button><button class="btn" id="count">Stock count</button><button class="btn" id="tocreate">Items to create<span id="tocreate-n"></span></button><button class="btn" id="newdev">+ New device</button><button class="btn primary" id="new">+ New item</button>' : ''}`) + `
+  el.innerHTML = pageTop('Inventory', `${isRole('manager') ? '<button class="btn" id="imp">Import CSV</button><button class="btn" id="count">Stock count</button><button class="btn" id="tocreate">Items to create<span id="tocreate-n" class="tocreate-badge"></span></button><button class="btn" id="newdev">+ New device</button><button class="btn primary" id="new">+ New item</button>' : ''}`) + `
     <div class="card"><div class="row"><input class="grow" id="q" placeholder="Search name, SKU, barcode (scanners work here)…" autofocus>${sel('kind', [['', 'All types'], ['part', 'Parts'], ['product', 'Products'], ['device', 'Devices'], ['service', 'Services']], '')}${sel('category', [['', 'All categories']], '')}${sel('supplier', [['', 'All suppliers']], '')}<label class="check"><input type="checkbox" id="low"> Low stock only</label></div><div id="res" style="margin-top:10px"></div></div>`;
   // Categories and suppliers come from the items themselves (free-text
   // fields, like the till): the distinct non-empty values, sorted. The
@@ -728,7 +728,7 @@ async function pageInventory(el) {
     $('#tocreate').onclick = () => itemsToCreate(load);
     // The badge counts the products a supplier order named that are not
     // in the inventory yet; it refreshes with the page.
-    GET('/items-to-create').then((rows) => { const b = $('#tocreate-n'); if (b && rows.length) b.textContent = ` (${rows.length})`; }).catch(() => {});
+    GET('/items-to-create').then((rows) => { const b = $('#tocreate-n'); if (b && rows.length) b.textContent = rows.length; }).catch(() => {});
   }
   load();
 }
