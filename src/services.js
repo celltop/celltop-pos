@@ -478,21 +478,61 @@ function lineCost(line) {
   const c = num(line.unit_price ?? line.cost, NaN);
   return Number.isFinite(c) && c > 0 ? money(c) : null;
 }
+// The new MobileSentrix order page prints the line's fulfillment status
+// and the shipment weight inside the product description cell, and the
+// PDF text layer glues them onto the product name ("... (Black) Order
+// fulfilled 0.30 lbs"). They are not part of the product name, so a name
+// on its way into "Items to create" is stripped of them here — the one
+// place pending names are written. A name that is already clean comes
+// out untouched; if stripping would leave nothing, the original is
+// kept: a waiting row with an ugly name beats one with no name at all.
+// Grams need care: a bare "150 g" is a weight, but "5G" is a product
+// feature, so grams only strip with a space before the unit or a
+// decimal number attached to it.
+function cleanPendingName(name) {
+  const original = String(name || '').replace(/\s+/g, ' ').trim();
+  if (!original) return original;
+  const s = original
+    .replace(/\border\s+fulfilled\b/gi, ' ')
+    .replace(/\bfulfilled\b/gi, ' ')
+    .replace(/\bweight\s*[:\-]?\s*\d+(?:[.,]\d+)?\s*(?:lbs?|oz|kg|g)\b/gi, ' ')
+    .replace(/\b\d+(?:[.,]\d+)?\s*(?:lbs?|oz|kg)\b/gi, ' ')
+    .replace(/\b\d+(?:[.,]\d+)?\s+g\b/g, ' ')
+    .replace(/\b\d+[.,]\d+\s*g\b/g, ' ')
+    .replace(/\(\s*\)/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/\s*([\-–—,;|])\s*([\-–—,;|])\s*/g, ' $1 ')
+    .replace(/^[\s\-–—,;|:]+/, '')
+    .replace(/[\s\-–—,;|:]+$/, '')
+    .trim();
+  return s || original;
+}
 // A skipped order line waits in pending_items ("Items to create"), one row
 // per supplier + supplier SKU: the same new product named by a later order
 // refreshes the row (name, order ref, quantity, cost when known) instead
 // of piling up a duplicate waiting row.
 function rememberPendingItem({ supplier, ref, name, sku, qty, cost }) {
+  const clean = cleanPendingName(name);
   const ex = get('SELECT * FROM pending_items WHERE supplier = ? AND sku = ?', supplier, sku);
   if (ex) {
-    run('UPDATE pending_items SET name = ?, ref = ?, qty = ?, cost = COALESCE(?, cost), updated_at = CURRENT_TIMESTAMP WHERE id = ?', name, ref, qty, cost, ex.id);
+    run('UPDATE pending_items SET name = ?, ref = ?, qty = ?, cost = COALESCE(?, cost), updated_at = CURRENT_TIMESTAMP WHERE id = ?', clean, ref, qty, cost, ex.id);
     return get('SELECT * FROM pending_items WHERE id = ?', ex.id);
   }
-  const r = run('INSERT INTO pending_items (supplier, ref, name, sku, qty, cost) VALUES (?, ?, ?, ?, ?, ?)', supplier, ref, name, sku, qty, cost);
+  const r = run('INSERT INTO pending_items (supplier, ref, name, sku, qty, cost) VALUES (?, ?, ?, ?, ?, ?)', supplier, ref, clean, sku, qty, cost);
   return get('SELECT * FROM pending_items WHERE id = ?', Number(r.lastInsertRowid));
 }
 function listPendingItems() {
-  return all('SELECT * FROM pending_items ORDER BY updated_at DESC, id DESC');
+  const rows = all('SELECT * FROM pending_items ORDER BY updated_at DESC, id DESC');
+  // Rows stored before the name cleanup existed still carry the glued-on
+  // status/weight text: repair their names in place (names only) the
+  // first time the list is read, so the waiting list and the pre-filled
+  // creation form show the product name alone.
+  for (const row of rows) {
+    const clean = cleanPendingName(row.name);
+    if (clean !== row.name) { run('UPDATE pending_items SET name = ? WHERE id = ?', clean, row.id); row.name = clean; }
+  }
+  return rows;
 }
 function dismissPendingItem(id) {
   if (!get('SELECT 1 FROM pending_items WHERE id = ?', id)) throw notFound('Pending item');
@@ -1690,7 +1730,7 @@ function dashboard() {
 }
 
 module.exports = {
-  friendlyError, importItems, importSupplierOrder, listPendingItems, dismissPendingItem, createItemFromPending,
+  friendlyError, importItems, importSupplierOrder, listPendingItems, dismissPendingItem, createItemFromPending, cleanPendingName,
   AppError, getSettings, updateSettings, getTaxes, DEFAULT_SETTINGS, audit,
   searchCustomers, getCustomer, saveCustomer, addStoreCredit,
   searchItems, getItem, saveItem, deleteItem, adjustStock, setItemOnOrder, stockCount, addSerials,
