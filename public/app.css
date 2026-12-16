@@ -1,7 +1,7 @@
 [hidden] { display: none !important; }
 :root {
   --bg: #f4f5f2; --panel: #ffffff; --ink: #1c2321; --muted: #66706c; --line: #e2e5df;
-  --brand: #0f766e; --brand-ink: #ffffff; --brand-soft: #e3f2ef; --danger: #b42318; --danger-soft: #fdecea;
+  --brand: #0071e3; --brand-ink: #ffffff; --brand-soft: #e8f2fe; --danger: #b42318; --danger-soft: #fdecea;
   --warn: #a15c07; --warn-soft: #fdf3e2; --ok: #1f7a3a; --ok-soft: #e6f4ea;
   --radius: 10px; --shadow: 0 1px 2px rgba(20, 30, 25, .06), 0 4px 16px rgba(20, 30, 25, .05);
   --font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
@@ -9,7 +9,7 @@
 }
 @media (prefers-color-scheme: dark) {
   :root { --bg: #121614; --panel: #1a201d; --ink: #e7ece9; --muted: #98a39e; --line: #2b332f;
-    --brand: #2db3a5; --brand-ink: #06201d; --brand-soft: #173a35; --danger: #f2746a; --danger-soft: #3a1d1b;
+    --brand: #0071e3; --brand-ink: #ffffff; --brand-soft: #0e2c47; --danger: #f2746a; --danger-soft: #3a1d1b;
     --warn: #e9a94a; --warn-soft: #3a2d17; --ok: #5fcf83; --ok-soft: #173322; --shadow: none; }
 }
 * { box-sizing: border-box; }
@@ -171,43 +171,43 @@ tr.overdue td:first-child { box-shadow: inset 3px 0 var(--danger); }
 /* Point of sale picker (design validated by the owner on 2026-12-15,
    from the shop's own preview): category cards with line icons, brand
    cards with the official gray brand logos, model pills, and a
-   breadcrumb — CellTop red #d92b26 marks the selection, the rest of
+   breadcrumb — Apple blue #0071e3 marks the selection, the rest of
    the app keeps its own colours. The picker panel sits on the page
    background so the white cards stand out, like the preview. */
 .pos-picker { background: var(--bg); }
 .pos-crumbs { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
 .pos-crumb { border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 999px; padding: 6px 13px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
-.pos-crumb:hover { border-color: #d92b26; color: #d92b26; }
-.pos-crumb.here { background: #d92b26; border-color: #d92b26; color: #fff; cursor: default; }
+.pos-crumb:hover { border-color: #0071e3; color: #0071e3; }
+.pos-crumb.here { background: #0071e3; border-color: #0071e3; color: #fff; cursor: default; }
 .pos-crumb.here:hover { color: #fff; }
 .pos-crumb-sep { color: var(--muted); font-size: 13px; }
 /* The three picker levels run at their first-deployed size
    (owner, 2026-12-15: a 2/3 scale-down and a later double-up of the
    model pills both came and went — he asked for the original size
-   back everywhere). Colours, the #d92b26 selection border and
+   back everywhere). Colours, the #0071e3 selection border and
    behaviour are unchanged. */
 .pos-cats { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 12px; margin-top: 12px; }
 .pos-cat-card { background: var(--panel); border: 2px solid var(--line); border-radius: 16px; padding: 16px 9px 12px; text-align: center; cursor: pointer; font: inherit; color: var(--ink); transition: border-color .18s ease, transform .18s ease, box-shadow .18s ease; }
 .pos-cat-card:hover { transform: translateY(-2px); box-shadow: var(--shadow); }
-.pos-cat-card.sel { border-color: #d92b26; background: color-mix(in srgb, #d92b26 5%, var(--panel)); }
+.pos-cat-card.sel { border-color: #0071e3; background: color-mix(in srgb, #0071e3 5%, var(--panel)); }
 .pos-cat-icon { height: 54px; display: flex; align-items: center; justify-content: center; color: var(--muted); }
 .pos-cat-icon svg { width: 46px; height: 46px; }
-.pos-cat-card.sel .pos-cat-icon { color: #d92b26; }
+.pos-cat-card.sel .pos-cat-icon { color: #0071e3; }
 .pos-cat-name { display: block; margin-top: 8px; font-size: 15px; font-weight: 600; }
 .pos-cat-count { display: block; margin-top: 3px; font-size: 12px; color: var(--muted); }
 .pos-brands { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 12px; margin-top: 12px; }
 .pos-brand-card { background: var(--panel); border: 2px solid var(--line); border-radius: 16px; padding: 14px 9px 12px; text-align: center; cursor: pointer; font: inherit; color: var(--ink); transition: border-color .18s ease, transform .18s ease, box-shadow .18s ease; }
 .pos-brand-card:hover { transform: translateY(-2px); box-shadow: var(--shadow); }
-.pos-brand-card.sel { border-color: #d92b26; background: color-mix(in srgb, #d92b26 5%, var(--panel)); }
+.pos-brand-card.sel { border-color: #0071e3; background: color-mix(in srgb, #0071e3 5%, var(--panel)); }
 .pos-brand-logo { height: 52px; display: flex; align-items: center; justify-content: center; }
 .pos-brand-logo svg { display: block; margin: 0 auto; }
 .pos-wordmark { font-size: 20px; font-weight: 800; color: #8a8a8a; letter-spacing: -.01em; }
-.pos-brand-card.sel .pos-wordmark { color: #d92b26; }
+.pos-brand-card.sel .pos-wordmark { color: #0071e3; }
 .pos-brand-count { display: block; margin-top: 6px; font-size: 12px; color: var(--muted); }
 .pos-pills { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 12px; }
 .pos-pill { border: 1.5px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 999px; padding: 8px 16px; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
-.pos-pill:hover { border-color: #d92b26; color: #d92b26; }
-.pos-pill.sel { background: #d92b26; border-color: #d92b26; color: #fff; }
+.pos-pill:hover { border-color: #0071e3; color: #0071e3; }
+.pos-pill.sel { background: #0071e3; border-color: #0071e3; color: #fff; }
 .pos-pill.sel:hover { color: #fff; }
 .totals td { border: 0; padding: 4px 10px; }
 .totals .grand td { font-size: 18px; font-weight: 700; border-top: 1px solid var(--line); padding-top: 8px; }

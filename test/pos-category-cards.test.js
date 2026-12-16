@@ -5,7 +5,7 @@
 // shows the official brand logos in gray — the same SVG files the
 // shop's website selector uses — on brand cards, with a clean text
 // fallback for a brand that has no logo; level 3 models are pills.
-// The selected state is the CellTop red #d92b26. The sidebar carries
+// The selected state is the Apple blue #0071e3. The sidebar carries
 // the shop's official logo (an optimized WebP of the website header
 // logo, well under 50 KB — never the 1.26 MB source PNG). Parts items
 // are excluded from the till, but the repair-ticket flow must still
@@ -67,13 +67,17 @@ test('level 1/2/3: breadcrumb, brand cards with the official gray logos, model p
   assert.match(posJs, /class="pos-pills"/);
 });
 
-test('design CSS: white cards, #d92b26 selection, picker on the page background', () => {
+test('design CSS: white cards, #0071e3 selection, picker on the page background', () => {
   assert.match(css, /\.pos-picker \{ background: var\(--bg\); \}/);
   assert.match(css, /\.pos-cat-card \{[^}]*border-radius: 16px;/);
-  assert.match(css, /\.pos-cat-card\.sel \{ border-color: #d92b26;/);
-  assert.match(css, /\.pos-brand-card\.sel \{ border-color: #d92b26;/);
-  assert.match(css, /\.pos-pill\.sel \{ background: #d92b26; border-color: #d92b26; color: #fff; \}/);
-  assert.match(css, /\.pos-crumb\.here \{ background: #d92b26;/);
+  assert.match(css, /\.pos-cat-card\.sel \{ border-color: #0071e3;/);
+  assert.match(css, /\.pos-brand-card\.sel \{ border-color: #0071e3;/);
+  assert.match(css, /\.pos-pill\.sel \{ background: #0071e3; border-color: #0071e3; color: #fff; \}/);
+  assert.match(css, /\.pos-crumb\.here \{ background: #0071e3;/);
+  // The whole app accent is the same Apple blue (owner, 2026-12-15):
+  // the old theme green is gone from both themes.
+  assert.match(css, /--brand: #0071e3; --brand-ink: #ffffff; --brand-soft: #e8f2fe;/);
+  assert.ok(!/#0f766e|#2db3a5|#d92b26/.test(css), 'no old theme green or picker red left in the stylesheet');
 });
 
 test('picker runs at its first size (owner: the 2/3 scale-down is undone)', () => {
