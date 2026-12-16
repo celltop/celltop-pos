@@ -69,40 +69,38 @@ test('level 1/2/3: breadcrumb, brand cards with the official gray logos, model p
 
 test('design CSS: white cards, #d92b26 selection, picker on the page background', () => {
   assert.match(css, /\.pos-picker \{ background: var\(--bg\); \}/);
-  assert.match(css, /\.pos-cat-card \{[^}]*border-radius: 11px;/);
+  assert.match(css, /\.pos-cat-card \{[^}]*border-radius: 16px;/);
   assert.match(css, /\.pos-cat-card\.sel \{ border-color: #d92b26;/);
   assert.match(css, /\.pos-brand-card\.sel \{ border-color: #d92b26;/);
   assert.match(css, /\.pos-pill\.sel \{ background: #d92b26; border-color: #d92b26; color: #fff; \}/);
   assert.match(css, /\.pos-crumb\.here \{ background: #d92b26;/);
 });
 
-test('picker runs at 2/3 scale (owner: the first design read too big)', () => {
+test('picker runs at its first size (owner: the 2/3 scale-down is undone)', () => {
   // Grid columns, gaps, paddings, radii, icon and logo boxes and text
-  // are the first-deployed dimensions scaled by ~0.67, so more cards
-  // and pills fit per row. These assertions pin the scaled values.
-  // (The model-level pills — families and variants — were later
-  // doubled back up on the owner's word; pos-model-families pins
-  // those. The base pill below is the subcategory size.)
-  assert.match(css, /\.pos-cats \{[^}]*minmax\(86px, 1fr\)[^}]*gap: 8px;/);
-  assert.match(css, /\.pos-cat-card \{[^}]*padding: 11px 6px 8px;/);
-  assert.match(css, /\.pos-cat-icon \{ height: 36px;/);
-  assert.match(css, /\.pos-cat-icon svg \{ width: 31px; height: 31px; \}/);
-  assert.match(css, /\.pos-cat-name \{[^}]*font-size: 10px;/);
-  assert.match(css, /\.pos-cat-count \{[^}]*font-size: 8px;/);
-  assert.match(css, /\.pos-brands \{[^}]*minmax\(86px, 1fr\)[^}]*gap: 8px;/);
-  assert.match(css, /\.pos-brand-card \{[^}]*border-radius: 11px; padding: 9px 6px 8px;/);
-  assert.match(css, /\.pos-brand-logo \{ height: 35px;/);
-  assert.match(css, /\.pos-wordmark \{ font-size: 13px;/);
-  assert.match(css, /\.pos-brand-count \{[^}]*font-size: 8px;/);
-  assert.match(css, /\.pos-pills \{[^}]*gap: 6px;/);
-  assert.match(css, /\.pos-pill \{[^}]*padding: 5px 11px;[^}]*font-size: 9px;/);
-  // The brand logos' width caps in the markup scale with the cards.
-  assert.ok(posJs.includes('width:min(29px,30%)'), 'Apple logo cap scaled to 2/3');
-  assert.ok(posJs.includes('width:min(100px,82%)'), 'Samsung logo cap scaled to 2/3');
-  assert.ok(posJs.includes('width:min(88px,76%)'), 'Google/Sony logo caps scaled to 2/3');
-  assert.ok(posJs.includes('width:min(105px,84%)'), 'Motorola logo cap scaled to 2/3');
-  assert.ok(posJs.includes('width:min(97px,80%)'), 'Nintendo/Microsoft logo caps scaled to 2/3');
-  assert.ok(!posJs.includes('width:min(150px,82%)'), 'old full-size logo caps are gone');
+  // are the first-deployed dimensions again — the brief 2/3 scale
+  // (and the doubled model pills that followed it) are gone, at the
+  // owner's word. These assertions pin the original values.
+  assert.match(css, /\.pos-cats \{[^}]*minmax\(128px, 1fr\)[^}]*gap: 12px;/);
+  assert.match(css, /\.pos-cat-card \{[^}]*border-radius: 16px; padding: 16px 9px 12px;/);
+  assert.match(css, /\.pos-cat-icon \{ height: 54px;/);
+  assert.match(css, /\.pos-cat-icon svg \{ width: 46px; height: 46px; \}/);
+  assert.match(css, /\.pos-cat-name \{[^}]*font-size: 15px;/);
+  assert.match(css, /\.pos-cat-count \{[^}]*font-size: 12px;/);
+  assert.match(css, /\.pos-brands \{[^}]*minmax\(128px, 1fr\)[^}]*gap: 12px;/);
+  assert.match(css, /\.pos-brand-card \{[^}]*border-radius: 16px; padding: 14px 9px 12px;/);
+  assert.match(css, /\.pos-brand-logo \{ height: 52px;/);
+  assert.match(css, /\.pos-wordmark \{ font-size: 20px;/);
+  assert.match(css, /\.pos-brand-count \{[^}]*font-size: 12px;/);
+  assert.match(css, /\.pos-pills \{[^}]*gap: 9px;/);
+  assert.match(css, /\.pos-pill \{[^}]*padding: 8px 16px;[^}]*font-size: 14px;/);
+  // The brand logos' width caps in the markup are the originals too.
+  assert.ok(posJs.includes('width:min(44px,30%)'), 'Apple logo cap at its first size');
+  assert.ok(posJs.includes('width:min(150px,82%)'), 'Samsung logo cap at its first size');
+  assert.ok(posJs.includes('width:min(132px,76%)'), 'Google/Sony logo caps at their first size');
+  assert.ok(posJs.includes('width:min(158px,84%)'), 'Motorola logo cap at its first size');
+  assert.ok(posJs.includes('width:min(146px,80%)'), 'Nintendo/Microsoft logo caps at their first size');
+  assert.ok(!posJs.includes('width:min(29px,30%)'), 'the 2/3 logo caps are gone');
 });
 
 test('sidebar logo: the official logo as a small optimized WebP, favicon untouched', () => {

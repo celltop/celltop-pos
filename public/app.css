@@ -181,38 +181,34 @@ tr.overdue td:first-child { box-shadow: inset 3px 0 var(--danger); }
 .pos-crumb.here { background: #d92b26; border-color: #d92b26; color: #fff; cursor: default; }
 .pos-crumb.here:hover { color: #fff; }
 .pos-crumb-sep { color: var(--muted); font-size: 13px; }
-/* The three picker levels run at 2/3 of their first-deployed size
-   (owner, 2026-12-15: the cards read too big at the till) — every
-   dimension below, icons, logo caps and text included, is the original
-   scaled by ~0.67, so more cards and pills fit per row. Colours, the
-   #d92b26 selection border and behaviour are unchanged. */
-.pos-cats { display: grid; grid-template-columns: repeat(auto-fill, minmax(86px, 1fr)); gap: 8px; margin-top: 12px; }
-.pos-cat-card { background: var(--panel); border: 2px solid var(--line); border-radius: 11px; padding: 11px 6px 8px; text-align: center; cursor: pointer; font: inherit; color: var(--ink); transition: border-color .18s ease, transform .18s ease, box-shadow .18s ease; }
+/* The three picker levels run at their first-deployed size
+   (owner, 2026-12-15: a 2/3 scale-down and a later double-up of the
+   model pills both came and went — he asked for the original size
+   back everywhere). Colours, the #d92b26 selection border and
+   behaviour are unchanged. */
+.pos-cats { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 12px; margin-top: 12px; }
+.pos-cat-card { background: var(--panel); border: 2px solid var(--line); border-radius: 16px; padding: 16px 9px 12px; text-align: center; cursor: pointer; font: inherit; color: var(--ink); transition: border-color .18s ease, transform .18s ease, box-shadow .18s ease; }
 .pos-cat-card:hover { transform: translateY(-2px); box-shadow: var(--shadow); }
 .pos-cat-card.sel { border-color: #d92b26; background: color-mix(in srgb, #d92b26 5%, var(--panel)); }
-.pos-cat-icon { height: 36px; display: flex; align-items: center; justify-content: center; color: var(--muted); }
-.pos-cat-icon svg { width: 31px; height: 31px; }
+.pos-cat-icon { height: 54px; display: flex; align-items: center; justify-content: center; color: var(--muted); }
+.pos-cat-icon svg { width: 46px; height: 46px; }
 .pos-cat-card.sel .pos-cat-icon { color: #d92b26; }
-.pos-cat-name { display: block; margin-top: 5px; font-size: 10px; font-weight: 600; }
-.pos-cat-count { display: block; margin-top: 2px; font-size: 8px; color: var(--muted); }
-.pos-brands { display: grid; grid-template-columns: repeat(auto-fill, minmax(86px, 1fr)); gap: 8px; margin-top: 12px; }
-.pos-brand-card { background: var(--panel); border: 2px solid var(--line); border-radius: 11px; padding: 9px 6px 8px; text-align: center; cursor: pointer; font: inherit; color: var(--ink); transition: border-color .18s ease, transform .18s ease, box-shadow .18s ease; }
+.pos-cat-name { display: block; margin-top: 8px; font-size: 15px; font-weight: 600; }
+.pos-cat-count { display: block; margin-top: 3px; font-size: 12px; color: var(--muted); }
+.pos-brands { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 12px; margin-top: 12px; }
+.pos-brand-card { background: var(--panel); border: 2px solid var(--line); border-radius: 16px; padding: 14px 9px 12px; text-align: center; cursor: pointer; font: inherit; color: var(--ink); transition: border-color .18s ease, transform .18s ease, box-shadow .18s ease; }
 .pos-brand-card:hover { transform: translateY(-2px); box-shadow: var(--shadow); }
 .pos-brand-card.sel { border-color: #d92b26; background: color-mix(in srgb, #d92b26 5%, var(--panel)); }
-.pos-brand-logo { height: 35px; display: flex; align-items: center; justify-content: center; }
+.pos-brand-logo { height: 52px; display: flex; align-items: center; justify-content: center; }
 .pos-brand-logo svg { display: block; margin: 0 auto; }
-.pos-wordmark { font-size: 13px; font-weight: 800; color: #8a8a8a; letter-spacing: -.01em; }
+.pos-wordmark { font-size: 20px; font-weight: 800; color: #8a8a8a; letter-spacing: -.01em; }
 .pos-brand-card.sel .pos-wordmark { color: #d92b26; }
-.pos-brand-count { display: block; margin-top: 4px; font-size: 8px; color: var(--muted); }
-.pos-pills { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
-.pos-pill { border: 1.5px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 999px; padding: 5px 11px; font: inherit; font-size: 9px; font-weight: 600; cursor: pointer; }
+.pos-brand-count { display: block; margin-top: 6px; font-size: 12px; color: var(--muted); }
+.pos-pills { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 12px; }
+.pos-pill { border: 1.5px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 999px; padding: 8px 16px; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
 .pos-pill:hover { border-color: #d92b26; color: #d92b26; }
 .pos-pill.sel { background: #d92b26; border-color: #d92b26; color: #fff; }
 .pos-pill.sel:hover { color: #fff; }
-/* Model families and variants run at double the subcategory pills:
-   the level he taps through all day read too small at 2/3 scale. */
-.pos-pills-lg { gap: 12px; }
-.pos-pill-lg { padding: 10px 22px; font-size: 18px; }
 .totals td { border: 0; padding: 4px 10px; }
 .totals .grand td { font-size: 18px; font-weight: 700; border-top: 1px solid var(--line); padding-top: 8px; }
 /* POS cart: one article = description on its own line, then price / qty /

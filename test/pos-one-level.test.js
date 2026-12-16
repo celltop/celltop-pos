@@ -57,14 +57,16 @@ function extractBlock(src, name) {
 // semicolon cut would stop inside its '&amp;' replacement string).
 const escLine = js.slice(js.indexOf('const esc = '), js.indexOf('\n', js.indexOf('const esc = ')));
 
-const { BRAND_CATS, brandLogo, posSubcategories, navShown } = new Function(`
+const { BRAND_CATS, brandLogo, posSubcategories, navShown, familyNav } = new Function(`
   ${escLine}
   ${extractStatement(posJs, 'BRAND_CATS')}
   ${extractBlock(posJs, 'BRAND_LOGOS')}
   ${extractBlock(posJs, 'brandLogo')}
   ${extractStatement(posJs, 'posSubcategories')}
   ${extractStatement(posJs, 'navShown')}
-  return { BRAND_CATS, brandLogo, posSubcategories, navShown };
+  ${extractStatement(posJs, 'FAMILY_CATS')}
+  ${extractStatement(posJs, 'familyNav')}
+  return { BRAND_CATS, brandLogo, posSubcategories, navShown, familyNav };
 `)();
 
 test('one level at a time: navShown truth table over the selections', () => {
@@ -75,9 +77,9 @@ test('one level at a time: navShown truth table over the selections', () => {
   // Subcategory picked: that row disappears, the families take the view.
   assert.deepEqual(navShown('Case/Temper', 'Apple', null, null, 3, 16, 0), { cats: false, subcats: false, models: true, variants: false });
   // Family with variants picked: that row disappears, the variants take the view.
-  assert.deepEqual(navShown('Phones', 'Apple', 'iphone 13', null, 4, 10, 4), { cats: false, subcats: false, models: false, variants: true });
+  assert.deepEqual(navShown('Case/Temper', 'Apple', '13', null, 3, 16, 4), { cats: false, subcats: false, models: false, variants: true });
   // Variant picked: every level is gone, the products are the view.
-  assert.deepEqual(navShown('Phones', 'Apple', 'iphone 13', 'iPhone 13 Pro', 4, 10, 4), { cats: false, subcats: false, models: false, variants: false });
+  assert.deepEqual(navShown('Case/Temper', 'Apple', '13', '13 Pro', 3, 16, 4), { cats: false, subcats: false, models: false, variants: false });
   // A family with a single variant sets the model itself — no variant level.
   assert.deepEqual(navShown('Case/Temper', 'Apple', '13', '13', 3, 16, 1), { cats: false, subcats: false, models: false, variants: false });
   // "All" counts as picked at every level — straight to the products.
@@ -88,6 +90,21 @@ test('one level at a time: navShown truth table over the selections', () => {
   assert.deepEqual(navShown('Services', null, null, null, 0, 0, 0), { cats: false, subcats: false, models: false, variants: false });
   // A subcategory with no models goes straight to its products too.
   assert.deepEqual(navShown('Accessories', 'Cables', null, null, 6, 0, 0), { cats: false, subcats: false, models: false, variants: false });
+});
+
+test('one level at a time: Phones is flat — the model row stays until a model is picked', () => {
+  // The gate: Phones never groups, Case/Temper does.
+  assert.equal(familyNav('Phones'), false);
+  assert.equal(familyNav('Case/Temper'), true);
+  // Brand picked in Phones: the full model names take the view (the
+  // flat flag keeps the model row up while no model is picked).
+  assert.deepEqual(navShown('Phones', 'Apple', null, null, 4, 10, 0, true), { cats: false, subcats: false, models: true, variants: false });
+  // Model picked: the row disappears, the products are the view.
+  assert.deepEqual(navShown('Phones', 'Apple', null, 'iPhone 15', 4, 10, 0, true), { cats: false, subcats: false, models: false, variants: false });
+  // "All" models counts as picked too — straight to the products.
+  assert.deepEqual(navShown('Phones', 'Apple', null, '', 4, 10, 0, true), { cats: false, subcats: false, models: false, variants: false });
+  // syncNav feeds navShown the flat flag from the active category.
+  assert.ok(posJs.includes('!familyNav(activeCategory)'), 'syncNav derives the flat flag from familyNav');
 });
 
 test('one level at a time: syncNav drives the rows and runs on every redraw', () => {

@@ -186,8 +186,8 @@ test('pagePOS renders the model row under the subcategory row', () => {
   assert.match(posJs, /id="variants"/);
   assert.match(posJs, /activeSubcategory \? posModels\(items, activeCategory, activeSubcategory\) : \[\]/);
   assert.match(posJs, /\[\['', 'All'\], \.\.\.families\.map\(\(f\) => \[f\.key, f\.label\]\)\]/);
-  assert.match(posJs, /<button class="pos-pill pos-pill-lg\$\{k === activeFamily \? ' sel' : ''\}" data-family=/);
-  assert.match(posJs, /\['', \.\.\.variants\]\.map\(\(s\) => `<button class="pos-pill pos-pill-lg\$\{s === activeModel \? ' sel' : ''\}" data-model=/);
+  assert.match(posJs, /<button class="pos-pill\$\{k === activeFamily \? ' sel' : ''\}" data-family=/);
+  assert.match(posJs, /\['', \.\.\.variants\]\.map\(\(s\) => `<button class="pos-pill\$\{s === activeModel \? ' sel' : ''\}" data-model=/);
   assert.match(posJs, />\$\{s \? esc\(s\) : 'All'\}<\/button>/);
   // The row is drawn on load (empty: no subcategory selected yet).
   assert.match(posJs, /showCust\(null\); drawSubcats\(\); tiles\(\); draw\(\);/);
