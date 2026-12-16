@@ -884,15 +884,17 @@ async function extractPdfOrder(file) {
 }
 function showOrderResult(m, r) {
   $('#result', m).innerHTML = `<h3>Order ${esc(r.order_number || '')} received</h3>` +
+    `<p class="small"><b>${r.received.length} item${r.received.length === 1 ? '' : 's'} received into stock.</b></p>` +
     (r.received.length ? `<p class="small">Added to stock:</p><ul>${r.received.map((x) => `<li>${esc(x.name)} — +${esc(x.qty)} (now ${esc(x.stock_after)})</li>`).join('')}</ul>` : `<p class="small">Nothing was added to stock.</p>`) +
-    (r.skipped.length ? `<p class="small">New products — create them in Inventory first, then import the order again:</p><ul>${r.skipped.map((x) => `<li>${esc(x.name)} <span class="mono">${esc(x.sku)}</span> × ${esc(x.qty)}</li>`).join('')}</ul>` : '') +
+    (r.skipped.length ? `<p class="small">New products — not received. Create them in Inventory, then receive their quantity with Adjust stock:</p><ul>${r.skipped.map((x) => `<li>${esc(x.name)} <span class="mono">${esc(x.sku)}</span> × ${esc(x.qty)}</li>`).join('')}</ul>` : '') +
     `<button class="btn" data-action="close-modal">Close</button>`;
 }
 const importItems = (reload) => () => {
   const m = modal(`<h2>Import items</h2><p class="small muted">A supplier order PDF (MobileSentrix order or MK Mobile invoice) adds the ordered quantities to the stock of the products already in the inventory. A generic CSV creates new items — columns (header row required): name, sku, category, subcategory, model, kind, cost, price, stock, min_stock, no_low_stock_alert, supplier, supplier_sku, barcode. A supplier order CSV works too.</p><input type="file" id="file" accept=".csv,text/csv,.pdf,application/pdf"><div id="prev" class="small muted" style="margin:8px 0"></div><div id="result"></div><button class="btn primary" id="go" disabled>Import</button>`);
-  let mode = 'generic'; let items = []; let order = null;
+  let mode = 'generic'; let items = []; let order = null; let done = false;
   $('#file', m).onchange = async (e) => {
     const file = e.target.files[0]; if (!file) return;
+    done = false;
     $('#result', m).innerHTML = '';
     if (/\.pdf$/i.test(file.name) || file.type === 'application/pdf') {
       mode = 'order'; items = []; order = null;
@@ -923,11 +925,20 @@ const importItems = (reload) => () => {
     $('#prev', m).textContent = `${items.length} items ready to import.`; $('#go', m).disabled = !items.length; order = null;
   };
   $('#go', m).onclick = act(async () => {
+    if (done) return; // this file was already imported — pick the file again to import anything else
+    $('#go', m).disabled = true; // stays disabled while the import runs (act does this too, belt and braces)
     if (mode === 'order') {
       const r = await POST('/items/import-order', order);
       showOrderResult(m, r);
+      // The parsed lines are spent: clear them and the file input so the
+      // same content cannot be imported a second time from this screen
+      // (2026-12-15 double receipt). act() re-enables the clicked button
+      // when this handler returns, so disable it again on the next tick.
+      done = true; order = null; items = [];
+      $('#file', m).value = '';
       $('#prev', m).textContent = '';
       $('#go', m).disabled = true;
+      setTimeout(() => { const g = $('#go', m); if (g && done) g.disabled = true; }, 0);
       toast(`Received ${r.received.length} item${r.received.length === 1 ? '' : 's'} into stock`);
       reload();
       return;

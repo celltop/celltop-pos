@@ -482,6 +482,17 @@ function importSupplierOrder({ order_number = '', supplier = '', lines } = {}, a
   const tag = supplier === 'mk-mobile' ? 'MK' : 'MS';
   const ref = n ? `${tag}-${n}` : (supplier === 'mk-mobile' ? 'MK Mobile invoice' : 'MobileSentrix order');
   return tx(() => {
+    // Double-receipt guard: a numbered order that already put stock in must
+    // never be received twice (2026-12-15: order MS-401714141 was imported
+    // twice a minute apart because the result screen left the Import button
+    // live). Skipped lines leave no stock move, so an order whose lines were
+    // all skipped can still be imported again once the products exist.
+    if (n) {
+      const prior = get(`SELECT COUNT(*) AS lines_received, MIN(created_at) AS first_received FROM stock_moves WHERE reason = 'Received' AND ref = ?`, ref);
+      if (prior && prior.lines_received > 0) {
+        throw new AppError(`Order ${ref} was already received on ${prior.first_received} (${prior.lines_received} line${prior.lines_received === 1 ? '' : 's'} received). Import refused — nothing was added to stock.`);
+      }
+    }
     const received = []; const skipped = [];
     for (const line of lines) {
       const sku = String(line.sku || '').trim();

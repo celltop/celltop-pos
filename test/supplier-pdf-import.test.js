@@ -98,6 +98,61 @@ test('supplier order import receives stock by supplier SKU, skips the rest', asy
   assert.equal(dig.moves[0].ref, 'MK-223684');
 });
 
+test('a numbered order can never be received twice; unnumbered and all-skipped orders are not blocked', async () => {
+  // Regression test for the 2026-12-15 incident: order MS-401714141 was
+  // imported twice a minute apart (the result screen left the Import
+  // button live and its skipped list said "import the order again"), so
+  // every matched line was received twice. The server now refuses a
+  // second receipt of a numbered order that already put stock in.
+  const uniq = `${Date.now().toString(36)}${Math.floor(Math.random() * 1e4)}`;
+  const sku = `107082104304-G${uniq}`;
+  const ord = `88${uniq}`;
+  const part = (await call('POST', '/api/items', { name: 'Guard Test Part', kind: 'part', category: 'PARTS', supplier: 'MobileSentrix', supplier_sku: sku, cost: 10, price: 40, stock: 1 })).body;
+  const line = { name: 'Guard Test Part', sku, unit_price: 10, qty: 2 };
+
+  // First receipt goes in.
+  let r = await call('POST', '/api/items/import-order', { order_number: ord, lines: [line] });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.received.length, 1);
+  assert.equal(r.body.received[0].stock_after, 3);
+
+  // Second receipt of the same order number is refused, stock untouched.
+  r = await call('POST', '/api/items/import-order', { order_number: ord, lines: [line] });
+  assert.equal(r.status, 400, JSON.stringify(r.body));
+  assert.match(r.body.error || r.body.message || '', /already received/);
+  assert.match(r.body.error || r.body.message || '', /1 line received/);
+  assert.equal((await call('GET', `/api/items/${part.id}`)).body.stock, 3);
+
+  // A different order number for the same part is a new receipt.
+  r = await call('POST', '/api/items/import-order', { order_number: `99${uniq}`, lines: [line] });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.received[0].stock_after, 5);
+
+  // No order number: the generic ref is shared by every unnumbered
+  // import, so the guard must not block them.
+  r = await call('POST', '/api/items/import-order', { lines: [line] });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  r = await call('POST', '/api/items/import-order', { lines: [line] });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal((await call('GET', `/api/items/${part.id}`)).body.stock, 9);
+
+  // An order whose lines are all skipped received nothing, so importing
+  // it again after the product is created must still work.
+  const lateSku = `107082104304-L${uniq}`;
+  const lateOrd = `77${uniq}`;
+  const lateLine = { name: 'Late Product', sku: lateSku, unit_price: 5, qty: 4 };
+  r = await call('POST', '/api/items/import-order', { order_number: lateOrd, lines: [lateLine] });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.received.length, 0);
+  assert.equal(r.body.skipped.length, 1);
+  const late = (await call('POST', '/api/items', { name: 'Late Product', kind: 'part', category: 'PARTS', supplier: 'MobileSentrix', supplier_sku: lateSku, cost: 5, price: 20, stock: 0 })).body;
+  r = await call('POST', '/api/items/import-order', { order_number: lateOrd, lines: [lateLine] });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.received.length, 1);
+  assert.equal(r.body.received[0].stock_after, 4);
+  assert.equal((await call('GET', `/api/items/${late.id}`)).body.moves[0].ref, `MS-${lateOrd}`);
+});
+
 // --- The PDF text parser (pure function, no pdf.js needed) ----------------
 // Items are built like pdf.js returns them: one item per word or fragment,
 // with x/y coordinates and a width in the same units as x.
