@@ -246,6 +246,78 @@ function downloadLabel(i) {
   a.click();
 }
 
+// 40 x 30 mm price label for a laptop for sale (lot 47, 2026-12-17).
+// Laptops carry no IMEI or serial number (Malek's rule), so the label
+// is built from the product name: the first "·" segment is the title,
+// the rest is the specs line he wants on the shelf label (e.g.
+// "i5 10th · 256 SSD · 8GB RAM"), and the barcode is the item's own
+// barcode or SKU, which scans at the register to add the laptop to
+// the cart.
+function laptopLabelParts(i) {
+  const segs = String(i.name || '').split('·').map((s) => s.trim()).filter(Boolean);
+  const title = [i.brand, i.model].filter(Boolean).join(' ').trim() || segs[0] || i.name || '';
+  const specs = segs.slice(1).join(' · ');
+  const code = i.barcode || i.sku || '';
+  return { title, specs, code };
+}
+
+function laptopLabel(i) {
+  const { title, specs, code } = laptopLabelParts(i);
+  const titleSize = title.length > 18 ? 9 : title.length > 15 ? 10.5 : title.length > 12 ? 12.5 : 15;
+  const specsSize = specs.length > 24 ? 8 : specs.length > 18 ? 9.5 : 12;
+  let barcode = '';
+  if (code && typeof code128SVG === 'function') {
+    try { barcode = code128SVG(code); } catch { barcode = ''; }
+  }
+  return `<div class="devlabel">
+    <div class="dl-model" style="font-size:${titleSize}pt">${esc(title)}</div>
+    ${specs ? `<div class="dl-sub" style="font-size:${specsSize}pt">${esc(specs)}</div>` : ''}
+    ${code ? `${barcode ? `<div class="dl-bar">${barcode}</div>` : ''}<div class="dl-serial">${esc(code)}</div>` : ''}
+    <div class="dl-price">${money(i.price)}</div>
+  </div>`;
+}
+
+// Same PNG route as the device label: 40 x 30 mm at 800 x 600 px to
+// drop into the SUPVAN editor. The specs line shrinks until it fits
+// the label width instead of overflowing.
+function downloadLaptopLabel(i) {
+  const { title, specs, code } = laptopLabelParts(i);
+  const c = document.createElement('canvas'); c.width = 800; c.height = 600;
+  const x = c.getContext('2d');
+  x.fillStyle = '#fff'; x.fillRect(0, 0, 800, 600);
+  x.fillStyle = '#000'; x.textAlign = 'center';
+  x.font = `bold ${title.length > 18 ? 62 : title.length > 14 ? 76 : 92}px Arial`;
+  x.fillText(title, 400, 105);
+  let y = 105;
+  if (specs) {
+    let size = 64;
+    x.font = `bold ${size}px Arial`;
+    while (size > 24 && x.measureText(specs).width > 760) { size -= 4; x.font = `bold ${size}px Arial`; }
+    y += 80; x.fillText(specs, 400, y);
+  }
+  if (code && typeof encode128 === 'function' && typeof CODE128_PATTERNS !== 'undefined') {
+    try {
+      const values = encode128(code);
+      const modules = values.reduce((a, v) => a + CODE128_PATTERNS[v].split('').reduce((b, d) => b + Number(d), 0), 20);
+      const unit = 740 / modules; let bx = (800 - modules * unit) / 2 + 10 * unit; const by = y + 30;
+      for (const v of values) {
+        const widths = CODE128_PATTERNS[v];
+        for (let k = 0; k < widths.length; k++) {
+          const w = Number(widths[k]) * unit;
+          if (k % 2 === 0) x.fillRect(bx, by, w, 150);
+          bx += w;
+        }
+      }
+      x.font = '50px Arial'; x.fillText(code, 400, by + 215);
+    } catch { x.font = '44px Arial'; x.fillText(code, 400, y + 90); }
+  }
+  x.font = 'bold 100px Arial'; x.fillText(money(i.price), 400, 548);
+  const a = document.createElement('a');
+  a.href = c.toDataURL('image/png');
+  a.download = `${(i.name || 'label').replace(/[\\/:*?"<>|]/g, '').trim() || 'label'}.png`;
+  a.click();
+}
+
 // ------------------------------------------------------------------ boot & auth
 async function boot() {
   const st = await fetch('/api/status').then((r) => r.json());
@@ -1021,15 +1093,15 @@ function supplierSearchUrl(item, supplier) {
 }
 async function pageItem(el, id) {
   const i = await GET('/items/' + id);
-  el.innerHTML = pageTop(esc(i.name), `${i.kind !== 'service' ? `<span class="supfind"><button class="btn" id="supfind">Find on supplier ▾</button><span class="supmenu" id="supmenu" hidden>${SUPPLIER_SEARCH.map((s) => `<a target="_blank" rel="noopener" href="${esc(supplierSearchUrl(i, s))}">${esc(s.name)} ↗</a>`).join('')}</span></span>` : ''}${i.kind === 'device' ? `<button class="btn" id="dlabel">Print label</button><button class="btn" id="dllabel">Download label</button>` : ''}${isRole('manager') ? `<button class="btn" id="adj">Adjust stock</button><button class="btn" id="ser">Add serials</button><button class="btn" id="edit">Edit</button><button class="btn danger" id="del">Archive</button>` : ''}`) + `
+  el.innerHTML = pageTop(esc(i.name), `${i.kind !== 'service' ? `<span class="supfind"><button class="btn" id="supfind">Find on supplier ▾</button><span class="supmenu" id="supmenu" hidden>${SUPPLIER_SEARCH.map((s) => `<a target="_blank" rel="noopener" href="${esc(supplierSearchUrl(i, s))}">${esc(s.name)} ↗</a>`).join('')}</span></span>` : ''}${i.kind === 'device' || i.category === 'Laptop' ? `<button class="btn" id="dlabel">Print label</button><button class="btn" id="dllabel">Download label</button>` : ''}${isRole('manager') ? `<button class="btn" id="adj">Adjust stock</button><button class="btn" id="ser">Add serials</button><button class="btn" id="edit">Edit</button><button class="btn danger" id="del">Archive</button>` : ''}`) + `
   <div class="grid g4"><div class="card stat"><div class="n">${i.kind === 'service' ? '—' : i.stock}</div><div class="l">In stock${i.kind === 'device' || i.kind === 'service' ? '' : i.no_low_stock_alert ? ' (no low-stock alert)' : ` (alert at ${i.min_stock})`}</div></div>
     <div class="card stat"><div class="n">${money(i.price)}</div><div class="l">Price</div></div><div class="card stat"><div class="n">${money(i.cost)}</div><div class="l">Cost</div></div>
     <div class="card stat"><div class="n">${i.price ? Math.round(((i.price - i.cost) / i.price) * 100) : 0}%</div><div class="l">Margin</div></div></div>
   <div class="grid g2" style="margin-top:14px"><div class="card"><h2>Stock history</h2>${i.moves.length ? `<table>${i.moves.map((m) => `<tr><td>${dt(m.created_at)}</td><td>${esc(m.reason)} <span class="muted mono">${esc(m.ref)}</span></td><td class="right"><b>${m.qty > 0 ? '+' : ''}${esc(m.qty)}</b></td></tr>`).join('')}</table>` : '<div class="muted">No movements.</div>'}</div>
   <div class="card"><h2>Details</h2><table><tr><td class="muted">SKU</td><td class="mono">${esc(i.sku)}</td></tr><tr><td class="muted">Barcode</td><td class="mono">${esc(i.barcode)}</td></tr><tr><td class="muted">Category</td><td>${esc(i.category)}</td></tr><tr><td class="muted">Subcategory</td><td>${esc(i.subcategory)}</td></tr><tr><td class="muted">Model</td><td>${esc(i.model)}</td></tr>${i.kind === 'device' ? `<tr><td class="muted">Brand</td><td>${esc(i.brand || '')}</td></tr><tr><td class="muted">Battery</td><td>${i.battery_pct === null || i.battery_pct === undefined ? '—' : esc(i.battery_pct) + '%'}</td></tr><tr><td class="muted">Grade</td><td>${esc(i.grade || '—')}</td></tr><tr><td class="muted">Color</td><td>${esc(i.color || '—')}</td></tr><tr><td class="muted">Storage</td><td>${esc(i.storage || '—')}</td></tr>` : ''}<tr><td class="muted">Supplier</td><td>${esc(i.supplier)} <span class="mono">${esc(i.supplier_sku)}</span></td></tr><tr><td class="muted">Taxable</td><td>${i.taxable ? 'Yes' : 'No'}</td></tr></table>
     ${i.serials.length ? `<h3 style="margin-top:12px">Serials / IMEIs</h3>${i.serials.map((s) => `<span class="pill mono${s.status === 'sold' ? ' bad' : ''}">${esc(s.serial)}${s.status === 'sold' ? ' · sold' : ''}</span>`).join(' ')}` : ''}</div></div>`;
-  if ($('#dlabel')) $('#dlabel').onclick = () => printHTML(deviceLabel(i), 'devlabel-print');
-  if ($('#dllabel')) $('#dllabel').onclick = () => downloadLabel(i);
+  if ($('#dlabel')) $('#dlabel').onclick = () => printHTML(i.kind === 'device' ? deviceLabel(i) : laptopLabel(i), 'devlabel-print');
+  if ($('#dllabel')) $('#dllabel').onclick = () => (i.kind === 'device' ? downloadLabel(i) : downloadLaptopLabel(i));
   if ($('#supfind')) {
     const menu = $('#supmenu');
     const close = () => { menu.hidden = true; document.removeEventListener('click', close); };
