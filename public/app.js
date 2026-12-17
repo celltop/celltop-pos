@@ -1477,7 +1477,8 @@ async function pagePOS(el) {
   // an item with no category (or no subcategory, or no model) only
   // matches "All" at that level.
   const filterPosItems = (list, query, category, subcategory, model) => {
-    const q = (query || '').toLowerCase();
+    const q = (query || '').toLowerCase().trim();
+    const words = q.split(/\s+/).filter(Boolean);
     // A sold device never shows on the till: one unit, one serial — once
     // it is sold (stock 0) there is nothing left to sell, so it is hidden
     // here instead of shown as a disabled "Sold" tile. The Inventory page
@@ -1488,7 +1489,13 @@ async function pagePOS(el) {
     // (the item then matches if it fits any of them). The family
     // category does not filter here: its variants are read off the
     // product names, so tiles() narrows the family itself.
-    return list.filter((i) => !(i.kind === 'device' && i.stock <= 0) && (!category || (i.category || '').trim() === category) && (!subcategory || (i.subcategory || '').trim() === subcategory) && (!model || (Array.isArray(model) ? itemModels(i).some((m) => model.includes(m)) : itemModels(i).includes(model))) && (!q || `${i.name} ${i.sku} ${i.barcode} ${i.category} ${(i.serials || []).join(' ')}`.toLowerCase().includes(q)));
+    // Search, same rule as the server (lot 55): the whole phrase
+    // against name/SKU/barcode/category/serials, OR — with two or
+    // more words — every word in the item's name, brand, model, color
+    // or storage, so "lcd 15" finds "LCD iPhone 15" at the till too.
+    // Category and SKU stay out of the word matching, exactly as
+    // server-side, so "temper 15" cannot pull in cases or SKU digits.
+    return list.filter((i) => !(i.kind === 'device' && i.stock <= 0) && (!category || (i.category || '').trim() === category) && (!subcategory || (i.subcategory || '').trim() === subcategory) && (!model || (Array.isArray(model) ? itemModels(i).some((m) => model.includes(m)) : itemModels(i).includes(model))) && (!q || `${i.name} ${i.sku} ${i.barcode} ${i.category} ${(i.serials || []).join(' ')}`.toLowerCase().includes(q) || (words.length > 1 && words.every((w) => `${i.name} ${i.brand || ''} ${i.model || ''} ${i.color || ''} ${i.storage || ''}`.toLowerCase().includes(w)))));
   };
   // null = nothing pressed yet at that level: no button looks selected
   // and no products show until he chooses. Level 1 has no "All" card
