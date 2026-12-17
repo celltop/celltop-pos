@@ -805,7 +805,7 @@ async function pageInventory(el) {
   load();
 }
 async function editItem(i, done, opts) {
-  const items = await GET('/items');
+  const items = await GET('/items?limit=5000');
   // A caller (Items to create) can route the save elsewhere than the
   // plain POST /items: creating the item then also receives the stock
   // the supplier order brought in for it.
@@ -903,7 +903,7 @@ async function editItem(i, done, opts) {
 // · 128 Go · Noir"), files it under Devices → brand → model so the till
 // finds it like any item, sets stock to 1 and records the serial.
 async function newDevice(done) {
-  const items = await GET('/items');
+  const items = await GET('/items?limit=5000');
   const brands = [...new Set(items.map((x) => (x.brand || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
   const models = [...new Set(items.map((x) => (x.model || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
   // Category (owner, 2026-12-17): devices used to land in 'Phones'
@@ -1066,7 +1066,7 @@ function parseCSV(text) {
   return rows;
 }
 async function stockCount() {
-  const items = (await GET('/items')).filter((i) => i.kind !== 'service');
+  const items = (await GET('/items?limit=5000')).filter((i) => i.kind !== 'service');
   const m = modal(`<h2>Stock count</h2><p class="small muted">Enter what you physically counted. Only changed rows are adjusted.</p><form id="scf"><table>${items.map((i) => `<tr><td>${esc(i.name)}<div class="small muted">${esc(i.sku)}</div></td><td class="right muted">${i.stock}</td><td style="width:100px"><input type="number" data-id="${i.id}" data-was="${i.stock}" value="${i.stock}"></td></tr>`).join('')}</table><div style="margin-top:10px"><button class="btn primary">Save count</button></div></form>`, { wide: true });
   $('#scf', m).onsubmit = act(async (e) => {
     const counts = $$('input[data-id]', m).filter((x) => x.value !== x.dataset.was).map((x) => ({ item_id: Number(x.dataset.id), counted: Number(x.value) }));
@@ -1202,7 +1202,7 @@ async function pagePOS(el) {
   // a list without them — no Parts card, and a part found by search or
   // scan cannot be added either. The Inventory page and the ticket
   // part picker load their own unfiltered lists.
-  const items = (await GET('/items')).filter((i) => (i.category || '').trim() !== 'Parts');
+  const items = (await GET('/items?limit=5000')).filter((i) => (i.category || '').trim() !== 'Parts');
   // Categories come only from the items' existing `category` field — no
   // category table or setting: unique non-empty values, shown in the
   // shop's fixed order first (the cleaned set, in the order the owner
@@ -2024,7 +2024,7 @@ async function pagePOs(el) {
   if ($('#mkpo')) $('#mkpo').onclick = act(async () => { const po = await POST('/purchase-orders', { supplier: S.p4c_enabled ? 'Parts4Cells' : '', lines: reorder.map((r) => ({ item_id: r.item_id, qty: r.suggested_qty })) }); location.hash = '#/purchase-orders/' + po.id; });
   $('#new').onclick = async () => {
     const lines = [];
-    const all = (await GET('/items')).filter((i) => i.kind !== 'service');
+    const all = (await GET('/items?limit=5000')).filter((i) => i.kind !== 'service');
     const m = modal(`<h2>New purchase order</h2>${field('Supplier', inp('supplier', S.p4c_enabled ? 'Parts4Cells' : '', 'id="sup" list="sup2" placeholder="Supplier name"'))}<datalist id="sup2">${S.p4c_enabled ? '<option value="Parts4Cells">' : ''}</datalist>
       <div class="row"><input class="grow" id="iq" placeholder="Search parts to add…"></div><div id="ir"></div><div class="hr"></div><div id="ls"></div>
       <div class="row" style="margin-top:8px"><button class="btn primary" id="save">Create PO</button></div>`, { wide: true });

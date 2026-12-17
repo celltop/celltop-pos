@@ -136,7 +136,7 @@ test('pagePOS renders the category cards above the tiles', () => {
   assert.match(posJs, /<span class="pos-cat-count">\$\{catCount\(c\)\}<\/span>/);
   // Parts items are filtered out of the till list before anything
   // renders: no Parts card, and no part can be searched or scanned in.
-  assert.match(posJs, /const items = \(await GET\('\/items'\)\)\.filter\(\(i\) => \(i\.category \|\| ''\)\.trim\(\) !== 'Parts'\);/);
+  assert.match(posJs, /const items = \(await GET\('\/items\?limit=5000'\)\)\.filter\(\(i\) => \(i\.category \|\| ''\)\.trim\(\) !== 'Parts'\);/);
   // Clicking a card selects its category, resets the subcategory (and
   // the model, via drawSubcats), marks it active and re-renders the rows
   // and the tiles.

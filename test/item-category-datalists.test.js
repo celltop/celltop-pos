@@ -136,7 +136,7 @@ test('item form: changing the category refreshes the subcategory list', () => {
 });
 
 test('item form: the form loads the items before opening, like the POS does', () => {
-  assert.match(formJs, /const items = await GET\('\/items'\);/);
+  assert.match(formJs, /const items = await GET\('\/items\?limit=5000'\);/);
 });
 
 // ------------------------------------------------------------------ HTTP
