@@ -266,6 +266,21 @@ function saveCustomer(data, id = null) {
 // ---------------------------------------------------------------- inventory
 function searchItems({ q = '', kind = '', category = '', supplier = '', low = false, limit = 200 } = {}) {
   const like = `%${q.trim()}%`;
+  // Word-by-word matching (Malek, 2026-12-17): with two or more words,
+  // an item also matches when EVERY word appears somewhere in its
+  // descriptive fields (name, brand, model, color, storage), in any
+  // order, partial words included — "lcd 15" finds "Écran LCD iPhone
+  // 15", "temper 15" finds the 15's Tempered Glass. Category and SKU
+  // stay out of the word matching on purpose: "temper" must not pull
+  // in every Case/Temper case, nor "15" an item whose random SKU
+  // contains those digits. The whole-phrase match below is untouched,
+  // so full SKUs, barcodes and serials keep working as before.
+  const tokens = q.trim().split(/\s+/).filter(Boolean);
+  const tokenFields = ['name', 'brand', 'model', 'color', 'storage'];
+  const tokenClause = tokens.length > 1
+    ? ' OR (' + tokens.map(() => '(' + tokenFields.map((f) => `${f} LIKE ?`).join(' OR ') + ')').join(' AND ') + ')'
+    : '';
+  const tokenParams = tokens.length > 1 ? tokens.flatMap((t) => tokenFields.map(() => `%${t}%`)) : [];
   // Category filter: exact match on the trimmed free-text category, like
   // the kind filter. The list is grouped by category (empty category
   // first), alphabetical by name inside each group — the Inventory tab
@@ -286,13 +301,13 @@ function searchItems({ q = '', kind = '', category = '', supplier = '', low = fa
     `SELECT * FROM items WHERE active = 1
        AND (? = '' OR name LIKE ? OR sku LIKE ? OR barcode = ? OR category LIKE ? OR supplier_sku LIKE ?
             OR brand LIKE ? OR model LIKE ? OR color LIKE ? OR storage LIKE ?
-            OR EXISTS (SELECT 1 FROM serials s WHERE s.item_id = items.id AND s.serial LIKE ?))
+            OR EXISTS (SELECT 1 FROM serials s WHERE s.item_id = items.id AND s.serial LIKE ?)${tokenClause})
        AND (? = '' OR kind = ?)
        AND (? = '' OR TRIM(category) = ?)
        AND (? = '' OR TRIM(supplier) = ?)
        AND (? = 0 OR (kind NOT IN ('service', 'device') AND no_low_stock_alert = 0 AND stock <= min_stock))
      ORDER BY category, name LIMIT ?`,
-    q.trim(), like, like, q.trim(), like, like, like, like, like, like, like, kind, kind, cat, cat, sup, sup, low ? 1 : 0, lim(limit, 200),
+    q.trim(), like, like, q.trim(), like, like, like, like, like, like, like, ...tokenParams, kind, kind, cat, cat, sup, sup, low ? 1 : 0, lim(limit, 200),
   );
   // Serials ride with the list so the till can find a device by IMEI:
   // scanning types the serial into the search box, and the lookup runs
