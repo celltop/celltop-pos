@@ -22,11 +22,12 @@ function loadBrandLogo() {
 
 test('the laptop brands have logos, like the phone brands', () => {
   const { BRAND_LOGOS, brandLogo } = loadBrandLogo();
-  for (const key of ['acer', 'hp', 'asus', 'apple']) {
+  for (const key of ['acer', 'hp', 'asus', 'apple', 'lenovo']) {
     assert.ok(BRAND_LOGOS[key], `BRAND_LOGOS.${key} exists`);
     assert.match(BRAND_LOGOS[key], /<svg/, `${key} is an SVG logo`);
     assert.match(BRAND_LOGOS[key], /#8a8a8a/, `${key} uses the house gray`);
   }
+  assert.match(brandLogo('Lenovo'), /<svg/);
   assert.match(brandLogo('Acer'), /<svg/);
   assert.match(brandLogo('HP'), /<svg/);
   assert.match(brandLogo('ASUS'), /<svg/);
