@@ -27,3 +27,15 @@ test('the till itself fetches the wide list', () => {
   const body = appJs.slice(start, end > start ? end : undefined);
   assert.match(body, /GET\('\/items\?limit=5000'\)/, 'pagePOS loads all items');
 });
+
+// The same trap in the three remaining screens (found right after the
+// till fix, deployed as lot 50): the Inventory list itself, the Add
+// item picker on tickets, and the linked-part picker in Repair
+// Prices. Every '/items' fetch in app.js must carry the wide limit.
+test('every items fetch carries the wide limit — inventory list, pickers included', () => {
+  const fetches = appJs.match(/GET\('\/items(\?[^']*)?'\)/g) || [];
+  assert.ok(fetches.length >= 7, 'the items fetches are found');
+  for (const f of fetches) assert.ok(f.includes('limit=5000'), `fetch without the wide limit: ${f}`);
+  assert.match(appJs, /limit: '5000'/, 'the inventory list passes the limit in its query params');
+  assert.match(appJs, /GET\('\/items\?limit=5000&q=' \+ encodeURIComponent/, 'the Add item picker searches the wide list');
+});

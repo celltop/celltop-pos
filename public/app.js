@@ -695,7 +695,7 @@ function pickItem(onPick, { services = true } = {}) {
   let selected = null;
   const m = modal(`<h2>Add item</h2><div class="row"><input class="grow" id="iq" placeholder="Search parts by name, SKU, barcode…" autofocus><input id="qty" type="number" value="1" min="1" style="width:80px"><label title="Prix taxes incluses"><input id="ttc" type="checkbox"> TTC</label></div><div class="row" style="margin-top:8px"><label for="price" style="margin:0">Price</label><input id="price" type="number" min="0" step="0.01" style="width:110px" placeholder="Catalog price"><button class="btn primary" id="add">Add</button></div><div id="ir" style="margin-top:8px"></div>`, { wide: true });
   const load = async () => {
-    const rows = (await GET('/items?q=' + encodeURIComponent($('#iq', m).value))).filter((i) => services || i.kind !== 'service');
+    const rows = (await GET('/items?limit=5000&q=' + encodeURIComponent($('#iq', m).value))).filter((i) => services || i.kind !== 'service');
     $('#ir', m).innerHTML = `<table>${rows.slice(0, 30).map((i) => `<tr class="click" data-id="${i.id}"><td>${esc(i.name)}<div class="small muted mono">${esc(i.sku)}</div></td><td>${esc(i.kind)}</td><td class="right">${i.kind === 'service' ? '' : `${i.stock} in stock`}</td><td class="right">${money(i.price)}</td></tr>`).join('')}</table>`;
     $$('tr[data-id]', m).forEach((tr) => (tr.onclick = () => { selected = rows.find((i) => i.id == tr.dataset.id); $$('tr[data-id]', m).forEach((x) => x.classList.toggle('sel', x === tr)); $('#price', m).value = selected.price; }));
   };
@@ -749,7 +749,7 @@ async function pageInventory(el) {
   supSel.innerHTML = [['', 'All suppliers'], ...invValues(all, 'supplier').map((s) => [s, s])].map(([v, l]) => `<option value="${esc(v)}"${v === '' ? ' selected' : ''}>${esc(l)}</option>`).join('');
   const load = async () => {
     const lowMode = $('#low').checked;
-    const qs = new URLSearchParams({ q: $('#q').value, kind: $('[name=kind]', el).value, category: catSel.value, supplier: supSel.value, low: lowMode ? '1' : '' });
+    const qs = new URLSearchParams({ q: $('#q').value, kind: $('[name=kind]', el).value, category: catSel.value, supplier: supSel.value, low: lowMode ? '1' : '', limit: '5000' });
     const rows = await GET('/items?' + qs);
     // In the Low stock view, managers get the per-item order toggle
     // (the shop's own labels, kept in French on purpose): off is
@@ -1170,7 +1170,7 @@ async function pagePrices(el) {
     $$('[data-d]', el).forEach((b) => (b.onclick = act(async () => { await DEL('/prices/' + b.dataset.d); pagePrices(el); })));
   };
   const editPrice = async (p) => {
-    const items = (await GET('/items?kind=part'));
+    const items = (await GET('/items?kind=part&limit=5000'));
     const m = modal(`<h2>${p ? 'Edit' : 'Add'} repair price</h2><form id="pf"><div class="grid g2">${field('Brand', inp('brand', p?.brand, 'required autofocus'))}${field('Model', inp('model', p?.model, 'required'))}${field('Repair', inp('repair', p?.repair, 'required placeholder="Screen replacement"'))}${field('Price', inp('price', p?.price, 'type="number" step="0.01" required'))}${field('Minutes', inp('minutes', p?.minutes ?? 60, 'type="number"'))}${field('Warranty days', inp('warranty_days', p?.warranty_days ?? S.default_warranty_days, 'type="number"'))}</div>${field('Linked part (reserved at check-in)', sel('item_id', [['', '— none —'], ...items.map((i) => [i.id, i.name])], p?.item_id || ''))}<button class="btn primary">Save</button></form>`);
     $('#pf', m).onsubmit = act(async (e) => { const f = form(e.target); p ? await PUT('/prices/' + p.id, f) : await POST('/prices', f); closeModal(); pagePrices(el); });
   };
