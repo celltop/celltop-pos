@@ -49,6 +49,23 @@ test('parts: a real barcode wins over the SKU, a name without segments gives no 
   assert.equal(plain.specs, '');
 });
 
+test('parts: an Apple laptop drops the brand on the label — "MacBook Air 13 (2018)", never "Apple MacBook…"', () => {
+  const { laptopLabelParts } = loadLabels();
+  const mac = laptopLabelParts({
+    kind: 'product', category: 'Laptop', brand: 'Apple', model: 'MacBook Air 13 (2018)',
+    name: 'MacBook Air 2018 · i5 256 SSD · 8GB RAM', sku: 'SKU1', barcode: '', price: 369.99,
+  });
+  assert.equal(mac.title, 'MacBook Air 13 (2018)');
+  assert.equal(mac.specs, 'i5 256 SSD · 8GB RAM');
+});
+
+test('the downloaded PNG shrinks the title until it fits the label', () => {
+  const start = appJs.indexOf('function downloadLaptopLabel');
+  const end = appJs.indexOf('// ------------------------------------------------------------------ boot & auth', start);
+  const body = appJs.slice(start, end > start ? end : undefined);
+  assert.match(body, /measureText\(title\)\.width > 760/, 'the title is measured and shrunk like the specs line');
+});
+
 test('label HTML shows model, specs, SKU barcode and price — and no serial line', () => {
   const { laptopLabel } = loadLabels();
   const html = laptopLabel({ ...asus, serials: [{ serial: 'NE- JAMAIS', status: 'in_stock' }] });

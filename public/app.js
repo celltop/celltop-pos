@@ -255,7 +255,13 @@ function downloadLabel(i) {
 // the cart.
 function laptopLabelParts(i) {
   const segs = String(i.name || '').split('·').map((s) => s.trim()).filter(Boolean);
-  const title = [i.brand, i.model].filter(Boolean).join(' ').trim() || segs[0] || i.name || '';
+  // Apple names stand alone on the label (Malek, 2026-12-17): the
+  // title is "MacBook Air 13 (2018)", never "Apple MacBook Air 13
+  // (2018)" — nobody says "Apple MacBook", and the shorter title
+  // also fits the 40x30 label.
+  const title = (String(i.brand || '').trim().toLowerCase() === 'apple' && i.model
+    ? String(i.model).trim()
+    : [i.brand, i.model].filter(Boolean).join(' ').trim()) || segs[0] || i.name || '';
   const specs = segs.slice(1).join(' · ');
   const code = i.barcode || i.sku || '';
   return { title, specs, code };
@@ -286,7 +292,13 @@ function downloadLaptopLabel(i) {
   const x = c.getContext('2d');
   x.fillStyle = '#fff'; x.fillRect(0, 0, 800, 600);
   x.fillStyle = '#000'; x.textAlign = 'center';
-  x.font = `bold ${title.length > 18 ? 62 : title.length > 14 ? 76 : 92}px Arial`;
+  // Start from the length step, then shrink until the title truly
+  // fits the label width — the steps alone let a long title run off
+  // the edge ("Apple MacBook Air 13 (2018)" measured 849px on an
+  // 800px label). Same treatment the specs line already had.
+  let tSize = title.length > 18 ? 62 : title.length > 14 ? 76 : 92;
+  x.font = `bold ${tSize}px Arial`;
+  while (tSize > 24 && x.measureText(title).width > 760) { tSize -= 4; x.font = `bold ${tSize}px Arial`; }
   x.fillText(title, 400, 105);
   let y = 105;
   if (specs) {
