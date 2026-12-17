@@ -834,13 +834,20 @@ async function newDevice(done) {
   const items = await GET('/items');
   const brands = [...new Set(items.map((x) => (x.brand || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
   const models = [...new Set(items.map((x) => (x.model || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  // Category (owner, 2026-12-17): devices used to land in 'Phones'
+  // unconditionally — the form never asked and the server defaulted.
+  // Laptops for resale get their own 'Laptop' category, so the form
+  // asks, defaulting to 'Phones'; any existing category can be picked
+  // or a new one typed, like everywhere else in the app.
+  const cats = [...new Set(['Phones', 'Laptop', ...items.map((x) => (x.category || '').trim()).filter(Boolean)])].sort((a, b) => a.localeCompare(b));
   const m = modal(`<h2>New device</h2><p class="small muted" style="margin-top:0">One phone or computer, one serial number, stock of 1. The serial is marked sold at the till and prints on the invoice with the battery and grade.</p><form id="dvf"><div class="grid g2">
     ${field('Brand', inp('brand', '', 'required autofocus list="devbrands"'))}${field('Model', inp('model', '', 'required list="devmodels"'))}
+    ${field('Category', inp('category', 'Phones', 'list="devcats"'))}
     ${field('Serial / IMEI', inp('serial', '', 'required placeholder="e.g. 352..."'))}${field('Grade', sel('grade', [['A', 'A — excellent'], ['B', 'B — good'], ['C', 'C — acceptable']], 'A'))}
     ${field('Battery %', inp('battery_pct', '', 'type="number" min="0" max="100" step="1" placeholder="e.g. 85"'))}${field('Storage', inp('storage', '', 'placeholder="e.g. 128 Go"'))}
     ${field('Color', inp('color', '', 'placeholder="e.g. Noir"'))}${field('Price', inp('price', '', 'type="number" step="0.01" required'))}
     ${field('Cost (optional)', inp('cost', '', 'type="number" step="0.01"'))}
-    </div><datalist id="devbrands">${brands.map((b) => `<option value="${esc(b)}">`).join('')}</datalist><datalist id="devmodels">${models.map((b) => `<option value="${esc(b)}">`).join('')}</datalist><button class="btn primary">Save device</button></form>`);
+    </div><datalist id="devbrands">${brands.map((b) => `<option value="${esc(b)}">`).join('')}</datalist><datalist id="devmodels">${models.map((b) => `<option value="${esc(b)}">`).join('')}</datalist><datalist id="devcats">${cats.map((c) => `<option value="${esc(c)}">`).join('')}</datalist><button class="btn primary">Save device</button></form>`);
   $('#dvf', m).onsubmit = act(async (e) => { const f = form(e.target); const r = await POST('/items', { ...f, kind: 'device' }); closeModal(); done(r); });
 }
 // A supplier order CSV (e.g. a MobileSentrix order download) has one line

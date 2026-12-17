@@ -92,6 +92,15 @@ test('New device: stock 1, composed name, serial in stock', async () => {
   assert.equal(d1.serials[0].status, 'in_stock');
 });
 
+test('New device: a laptop keeps its Laptop category', async () => {
+  const r = await call('POST', '/api/items', device(S(21), { brand: 'Dell', model: 'XPS 13', category: 'Laptop' }));
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.kind, 'device');
+  assert.equal(r.body.category, 'Laptop');
+  assert.equal(r.body.subcategory, 'Dell');
+  assert.equal(r.body.stock, 1);
+});
+
 test('New device: duplicate serial refused', async () => {
   const r = await call('POST', '/api/items', device(S(1), { model: 'iPhone 12' }));
   assert.equal(r.status, 400, JSON.stringify(r.body));
@@ -212,6 +221,14 @@ test('New device form asks for brand, model, serial, battery, grade, color, stor
     assert.ok(f.includes(field), 'New device form is missing: ' + field);
   }
   assert.ok(f.includes("kind: 'device'"), 'New device form does not save kind=device');
+});
+
+test('New device form asks for the category and offers Laptop', () => {
+  const f = extractFunction(js, 'newDevice');
+  assert.ok(f.includes("inp('category'"), 'New device form is missing the category field');
+  assert.ok(f.includes('devcats'), 'New device form has no category suggestion list');
+  assert.ok(f.includes("'Laptop'"), 'New device form does not offer the Laptop category');
+  assert.ok(f.includes("inp('category', 'Phones'"), 'New device category does not default to Phones');
 });
 
 test('Till: sold devices cannot be added, device lines stay at qty 1', () => {
