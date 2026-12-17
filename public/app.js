@@ -456,11 +456,13 @@ async function pageTickets(el) {
     </form></div><div id="res"></div>`;
   const load = async () => {
     const f = form($('#flt'));
-    const qs = new URLSearchParams({ q: f.q, status: f.status, open: f.open ? '1' : '' });
+    const qs = new URLSearchParams({ q: f.q, status: f.status, open: f.open ? '1' : '', limit: '201' });
     if (f.assigned_to) qs.set('assigned_to', f.assigned_to);
-    const rows = await GET('/tickets?' + qs);
+    const fetched = await GET('/tickets?' + qs);
+    const rows = fetched.slice(0, 200);
+    const note = fetched.length > 200 ? '<div class="small muted" style="margin-bottom:8px">Showing the first 200 — search or filter to find the rest.</div>' : '';
     const v = localStorage.getItem('orp_ticket_view') || 'list';
-    $('#res').innerHTML = v === 'kanban' ? kanban(rows) : `<div class="card">${ticketTable(rows)}</div>`;
+    $('#res').innerHTML = note + (v === 'kanban' ? kanban(rows) : `<div class="card">${ticketTable(rows)}</div>`);
     bindRows(el);
     if (v === 'kanban') bindKanban(load);
   };
@@ -707,8 +709,10 @@ function pickItem(onPick, { services = true } = {}) {
 async function pageCustomers(el) {
   el.innerHTML = pageTop('Customers', `<button class="btn primary" id="new">+ New customer</button>`) + `<div class="card"><input id="q" placeholder="Search name, phone, email, company…" autofocus><div id="res" style="margin-top:10px"></div></div>`;
   const load = async () => {
-    const rows = await GET('/customers?q=' + encodeURIComponent($('#q').value));
-    $('#res').innerHTML = rows.length ? `<div class="table-wrap"><table><tr><th>Name</th><th>Phone</th><th>Email</th><th>Company</th><th class="right">Tickets</th></tr>${rows.map((c) => `<tr class="click" data-href="#/customers/${c.id}"><td>${esc(c.first_name)} ${esc(c.last_name)}</td><td>${esc(c.phone)}</td><td>${esc(c.email)}</td><td>${esc(c.company)}</td><td class="right">${c.ticket_count}</td></tr>`).join('')}</table></div>` : '<div class="empty">No customers yet.</div>';
+    const fetched = await GET('/customers?limit=51&q=' + encodeURIComponent($('#q').value));
+    const rows = fetched.slice(0, 50);
+    const note = fetched.length > 50 ? '<div class="small muted" style="margin-bottom:8px">Showing 50 — search by name or phone to find anyone.</div>' : '';
+    $('#res').innerHTML = rows.length ? note + `<div class="table-wrap"><table><tr><th>Name</th><th>Phone</th><th>Email</th><th>Company</th><th class="right">Tickets</th></tr>${rows.map((c) => `<tr class="click" data-href="#/customers/${c.id}"><td>${esc(c.first_name)} ${esc(c.last_name)}</td><td>${esc(c.phone)}</td><td>${esc(c.email)}</td><td>${esc(c.company)}</td><td class="right">${c.ticket_count}</td></tr>`).join('')}</table></div>` : '<div class="empty">No customers yet.</div>';
     bindRows(el);
   };
   let t; $('#q').oninput = () => { clearTimeout(t); t = setTimeout(load, 200); };
@@ -1853,9 +1857,11 @@ async function pagePOS(el) {
 async function pageInvoices(el) {
   el.innerHTML = pageTop('Invoices', '<a class="btn primary" href="#/pos">New sale</a>') + `<div class="card"><div class="row"><input class="grow" id="q" placeholder="Search number or customer…">${sel('status', [['', 'All'], 'unpaid', 'partial', 'paid', 'void'], '')}<input type="date" id="from"><input type="date" id="to"></div><div id="res" style="margin-top:10px"></div></div>`;
   const load = async () => {
-    const qs = new URLSearchParams({ q: $('#q').value, status: $('[name=status]', el).value, from: $('#from').value, to: $('#to').value });
-    const rows = await GET('/invoices?' + qs);
-    $('#res').innerHTML = rows.length ? `<div class="table-wrap"><table><tr><th>Invoice</th><th>Customer</th><th>Date</th><th>Status</th><th class="right">Total</th><th class="right">Balance</th></tr>${rows.map((i) => `<tr class="click" data-href="#/invoices/${i.id}"><td class="mono">${esc(i.number)}</td><td>${esc(i.customer_name || 'Walk-in')}</td><td>${dt(i.created_at)}</td><td>${statusPill(i.status)}</td><td class="right">${money(i.total)}</td><td class="right">${i.status === 'void' ? '—' : money(i.total - i.paid)}</td></tr>`).join('')}</table></div>` : '<div class="empty">No invoices.</div>';
+    const qs = new URLSearchParams({ q: $('#q').value, status: $('[name=status]', el).value, from: $('#from').value, to: $('#to').value, limit: '201' });
+    const fetched = await GET('/invoices?' + qs);
+    const rows = fetched.slice(0, 200);
+    const note = fetched.length > 200 ? '<div class="small muted" style="margin-bottom:8px">Showing the first 200 — search or pick dates to find the rest.</div>' : '';
+    $('#res').innerHTML = rows.length ? note + `<div class="table-wrap"><table><tr><th>Invoice</th><th>Customer</th><th>Date</th><th>Status</th><th class="right">Total</th><th class="right">Balance</th></tr>${rows.map((i) => `<tr class="click" data-href="#/invoices/${i.id}"><td class="mono">${esc(i.number)}</td><td>${esc(i.customer_name || 'Walk-in')}</td><td>${dt(i.created_at)}</td><td>${statusPill(i.status)}</td><td class="right">${money(i.total)}</td><td class="right">${i.status === 'void' ? '—' : money(i.total - i.paid)}</td></tr>`).join('')}</table></div>` : '<div class="empty">No invoices.</div>';
     bindRows(el);
   };
   let t; $$('input,select', el).forEach((x) => (x.oninput = () => { clearTimeout(t); t = setTimeout(load, 200); })); load();
