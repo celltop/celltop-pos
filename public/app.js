@@ -1961,7 +1961,10 @@ async function pageInvoice(el, id) {
     <table><tr><th>Description</th><th style="text-align:right">Qté</th><th style="text-align:right">Prix</th><th style="text-align:right">Montant</th></tr>${i.lines.map((l) => { const p = printUnitPrice(i, l); return `<tr><td>${esc(l.description)}</td><td style="text-align:right">${l.qty}</td><td style="text-align:right">${money(p)}</td><td style="text-align:right">${money(l.qty * p)}</td></tr>`; }).join('')}</table>
     <table class="totals" style="width:280px;margin-left:auto;margin-top:8px"><tr><td>Sous-total</td><td class="right">${money(i.subtotal)}</td></tr>${i.discount ? `<tr><td>Rabais</td><td class="right">−${money(i.discount)}</td></tr>` : ''}${(i.taxes && i.taxes.length ? i.taxes : [{ name: 'Tax', rate: null, amount: i.tax }]).map((x) => `<tr><td>${esc(x.name)}${x.rate != null ? ` (${esc(x.rate)}%)` : ''}</td><td class="right">${money(x.amount)}</td></tr>`).join('')}<tr class="grand"><td>Total</td><td class="right">${money(i.total)}</td></tr><tr><td>Payé</td><td class="right">${money(i.paid)}</td></tr><tr><td><b>Solde</b></td><td class="right"><b>${money(i.balance)}</b></td></tr>${i.overpaid ? `<tr><td colspan="2" class="small">Le dépôt a dépassé le total de ${money(i.overpaid)} — ajouté au crédit en boutique du client.</td></tr>` : ''}</table>
     ${i.payments.length ? `<p class="small">Paiements : ${i.payments.map((p) => `${esc(payLabel(p.method))} ${money(p.amount)} (${dt(p.created_at)})`).join('; ')}</p>` : ''}<p class="small">${esc(S.terms)}</p></div>`;
-  el.innerHTML = pageTop(`Invoice <span class="mono">${esc(i.number)}</span> ${statusPill(i.status)}`, `<button class="btn" id="printdoc">Print</button><button class="btn" id="print80">Print 80mm receipt</button>${i.balance > 0 && i.status !== 'void' ? '<button class="btn primary" id="pay">Take payment</button>' : ''}${isRole('manager') && i.status !== 'void' ? '<button class="btn" id="invdate">Change date</button><button class="btn danger" id="void">Void</button>' : ''}`) + `<div class="card">${doc()}</div>`;
+  // Header layout (Malek, 2026-12-17): Void sits completely on the
+  // LEFT, far from the other actions so it is never tapped by mistake,
+  // and the far RIGHT ends with an ✕ that closes the invoice view.
+  el.innerHTML = `<div class="top"><div class="row">${isRole('manager') && i.status !== 'void' ? '<button class="btn danger" id="void">Void</button>' : ''}<button class="btn sm menu-btn" data-action="menu" aria-label="Menu">☰</button><h1>Invoice <span class="mono">${esc(i.number)}</span> ${statusPill(i.status)}</h1></div><div class="actions"><button class="btn" id="printdoc">Print</button><button class="btn" id="print80">Print 80mm receipt</button>${i.balance > 0 && i.status !== 'void' ? '<button class="btn primary" id="pay">Take payment</button>' : ''}${isRole('manager') && i.status !== 'void' ? '<button class="btn" id="invdate">Change date</button>' : ''}<button class="btn" id="closeinv" aria-label="Close">✕</button></div></div>` + `<div class="card">${doc()}</div>`;
   // After a till sale, printing this invoice sends the till back to
   // the Point of Sale by itself once the print window closes — the
   // browser's afterprint event, no timer — with the fresh cart the
@@ -1976,6 +1979,10 @@ async function pageInvoice(el, id) {
   $('#printdoc').onclick = () => printAndReturn(doc());
   $('#print80').onclick = () => printAndReturn(receipt80(i), 'receipt80');
   if ($('#void')) $('#void').onclick = act(async () => { if (!confirm('Void this invoice? Stock from retail lines is returned.')) return; await POST(`/invoices/${i.id}/void`); pageInvoice(el, id); });
+  // The ✕ closes the invoice: back to wherever the cashier came from
+  // (the till, right after a sale), or the till directly when there
+  // is no history to go back to.
+  $('#closeinv').onclick = () => { if (window.history.length > 1) history.back(); else location.hash = '#/pos'; };
   // Change date: a sale voided and redone after midnight lands on the
   // wrong day. Moving the date moves the invoice and its payments
   // together, so daily revenue and money received follow.
