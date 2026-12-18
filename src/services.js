@@ -899,6 +899,27 @@ function setTicketStatus({ ticket_id, status, notify_customer = true }, actor) {
   const t = getTicket(ticket_id);
   if (t.status === status) return t;
   const closed = s.closed_statuses.includes(status);
+  // Cancelling a repair that was never invoiced gives its stock back:
+  // every line attached to the ticket (the repair's part, but also a
+  // tempered glass or accessory sold with it) left stock the moment it
+  // was attached (addTicketItem), and removing lines by hand was the
+  // only path that ever restored them — so a cancelled ticket quietly
+  // ate one unit of everything on it. Restore each stocked line,
+  // return device serials, then drop the lines: a reopened ticket
+  // starts clean and a second cancel cannot restore the same stock
+  // twice. An invoiced ticket is skipped — void its invoice first,
+  // exactly like changing its parts or its customer.
+  if (status === 'Cancelled' && !t.invoice_id && t.items.length) {
+    tx(() => {
+      let restored = 0;
+      for (const line of t.items) {
+        if (line.item_id && get("SELECT 1 FROM items WHERE id = ? AND kind <> 'service'", line.item_id)) { adjustStock({ item_id: line.item_id, qty: line.qty, reason: 'Ticket cancelled', ref: t.number }, actor); restored++; }
+        if (line.item_id && get("SELECT 1 FROM items WHERE id = ? AND kind = 'device'", line.item_id)) returnSerial(line.item_id, t.number);
+      }
+      run('DELETE FROM ticket_items WHERE ticket_id = ?', t.id);
+      if (restored) addNote({ ticket_id: t.id, type: 'system', body: `Stock restored for ${restored} line(s) — ticket cancelled` }, actor);
+    });
+  }
   run('UPDATE tickets SET status = ?, updated_at = ?, closed_at = ? WHERE id = ?', status, now(), closed ? now() : null, t.id);
   addNote({ ticket_id: t.id, type: 'system', body: `Status: ${t.status} → ${status}` }, actor);
   // Closing a ticket stops any running job timers.

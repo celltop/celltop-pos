@@ -63,7 +63,7 @@ A Cloudflare install is a copy in the shop's GitHub account. It does **not** upd
 - Custom statuses in the shop's own order. Default: New → Diagnosing → Waiting for approval → Waiting for parts → In repair → Ready for pickup → Completed / Cancelled.
 - List view and drag-and-drop board view. Overdue tickets are highlighted. Filter by status, technician and text.
 - Assign a technician. Internal notes (staff only) and diagnostic notes (shown to the customer).
-- Parts and labor lines. Parts come out of stock when added and go back when removed. The price of a part or labor line can be changed when adding it or later on the ticket, before invoicing — a part sold below its catalog price, a labor discount.
+- Parts and labor lines. Parts come out of stock when added and go back when removed. Cancelling a ticket that was never invoiced gives everything back too: every stocked line on it — the repair's part, a tempered glass or accessory sold with the repair, a reserved device with its serial — returns to stock (reason "Ticket cancelled" in the item's history, plus a system note on the ticket), and the lines are cleared, so a reopened ticket starts clean and cancelling twice cannot restock twice. An invoiced ticket restores nothing on cancel — void its invoice first, like for changing parts or customer. Completing a ticket restores nothing: the parts were really used. The price of a part or labor line can be changed when adding it or later on the ticket, before invoicing — a part sold below its catalog price, a labor discount.
 - **Deposits** taken at check-in or later. They're applied to the invoice automatically. Any excess becomes store credit.
 - **Job timer:** start/stop per technician, plus manual time entries.
 - Warranty days per ticket.
