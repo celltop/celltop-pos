@@ -1381,6 +1381,32 @@ function setInvoiceDate(id, date, actor) {
     return getInvoice(inv.id);
   });
 }
+// Correct the cost recorded on one line of an issued invoice. The line
+// carries a snapshot of the item's cost from the moment of the sale and
+// the profit reports (Reports, Daily) read that snapshot, so an item
+// entered in inventory with its purchase cost missing (0) reports its
+// whole sale price as profit, with no way to repair the record: ticket
+// lines lock at invoicing and invoice lines were frozen entirely. Only
+// the cost moves — never the price, the taxes or the payments — and a
+// void invoice's lines stay frozen with it.
+function setInvoiceLineCost({ invoice_id, line_id, unit_cost }, actor) {
+  if (!isManager(actor)) throw new AppError('Only a manager can correct an invoice line cost', 403);
+  if (unit_cost === undefined || unit_cost === null || unit_cost === '') throw new AppError('unit_cost is required');
+  if (!Number.isFinite(Number(unit_cost))) throw new AppError('unit_cost must be a number');
+  const cost = money(unit_cost);
+  if (!(cost >= 0)) throw new AppError('Cost cannot be negative');
+  return tx(() => {
+    const inv = getInvoice(invoice_id);
+    if (inv.status === 'void') throw new AppError('Invoice is void — its lines can no longer be changed');
+    const line = inv.lines.find((l) => l.id === Number(line_id));
+    if (!line) throw notFound('Line');
+    if (line.unit_cost === cost) return inv;
+    run('UPDATE invoice_lines SET unit_cost = ? WHERE id = ?', cost, line.id);
+    audit(actor?.name, 'invoice.line_cost', { invoice: inv.number, line: line.id, from: line.unit_cost, to: cost });
+    if (inv.ticket_id) addNote({ ticket_id: inv.ticket_id, type: 'system', body: `Invoice ${inv.number}: cost of "${line.description}" corrected from ${line.unit_cost} to ${cost}` }, actor);
+    return getInvoice(inv.id);
+  });
+}
 function addStoreCredit({ customer_id, amount, reason = '' }, actor) {
   const amt = money(amount);
   if (!amt) throw new AppError('Amount must be a non-zero number');
@@ -1773,7 +1799,7 @@ module.exports = {
   listPrices, savePrice, deletePrice, quoteRepair,
   listTickets, getTicket, createTicket, updateTicket, setTicketStatus, addNote, addTicketItem, updateTicketItem, removeTicketItem, publicTicket,
   addDeposit, removeDeposit, ticketTimer, addManualTime, runningTimer, emit, WEBHOOK_EVENTS,
-  createInvoice, getInvoice, listInvoices, recordPayment, voidInvoice, setInvoiceDate, calcTotals,
+  createInvoice, getInvoice, listInvoices, recordPayment, voidInvoice, setInvoiceDate, setInvoiceLineCost, calcTotals,
   listPOs, getPO, createPO, setPOStatus, receivePO, partsOrderList,
   listAppointments, bookAppointment, updateAppointment, clock, clockStatus,
   report, dailyTable, dashboard, localToday, defaultSupplier,

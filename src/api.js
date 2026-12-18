@@ -103,6 +103,7 @@ add('GET', '/invoices/:id', 'tech', (c) => S.getInvoice(c.params.id));
 add('POST', '/invoices/:id/payments', 'tech', (c) => S.recordPayment({ ...c.body, invoice_id: c.id }, c.user));
 add('POST', '/invoices/:id/void', 'manager', (c) => S.voidInvoice(c.id, c.user));
 add('POST', '/invoices/:id/date', 'manager', (c) => S.setInvoiceDate(c.id, c.body?.date, c.user));
+add('PUT', '/invoices/:id/lines/:line', 'manager', (c) => S.setInvoiceLineCost({ ...c.body, invoice_id: c.id, line_id: Number(c.params.line) }, c.user));
 
 add('GET', '/purchase-orders', 'manager', () => S.listPOs());
 add('POST', '/purchase-orders', 'manager', (c) => S.createPO(c.body));
