@@ -74,3 +74,53 @@ test('the prices page uses the grouping helpers', () => {
   assert.ok(appJs.includes('priceFamilyOrder(brand,'), 'family order applied to subcategories');
   assert.ok(appJs.includes('priceModelGroups(brand, sub, models)'), 'series rows applied to the model view');
 });
+
+// Samsung (owner, 2026-12-18): first separation Phone, then Tab; second
+// separation Série A, Série S, Note; inside a series, one row per model,
+// newest first. The helpers below do not exist yet, so these tests fail
+// without the change.
+const samsungFamily = new Function(extractFn('samsungFamily') + '; return samsungFamily;')();
+const samsungSeries = new Function(extractFn('samsungFamily') + '\n' + extractFn('samsungSeries') + '; return samsungSeries;')();
+const samsungSeriesList = new Function(extractFn('samsungSeriesList') + '; return samsungSeriesList;')();
+const samsungSeriesLabel = new Function(extractFn('samsungSeriesLabel') + '; return samsungSeriesLabel;')();
+const samsungModelSort = new Function(extractFn('samsungModelSort') + '; return samsungModelSort;')();
+
+const SAMSUNG_A = ['Galaxy A03', 'Galaxy A03 Core', 'Galaxy A03s', 'Galaxy A04', 'Galaxy A04e', 'Galaxy A04s', 'Galaxy A10', 'Galaxy A10e', 'Galaxy A10s', 'Galaxy A11', 'Galaxy A12', 'Galaxy A13', 'Galaxy A13 5G', 'Galaxy A14 5G', 'Galaxy A20'];
+const SAMSUNG_S = ['Galaxy S10', 'Galaxy S10 5G', 'Galaxy S10 Plus', 'Galaxy S10e', 'Galaxy S20', 'Galaxy S20 FE', 'Galaxy S20 Plus', 'Galaxy S20 Ultra', 'Galaxy S21', 'Galaxy S21 FE 5G', 'Galaxy S21 Plus', 'Galaxy S21 Ultra', 'Galaxy S22', 'Galaxy S22 Plus', 'Galaxy S22 Ultra', 'Galaxy S23', 'Galaxy S23 Plus', 'Galaxy S23 Ultra', 'Galaxy S6', 'Galaxy S6 Edge', 'Galaxy S7', 'Galaxy S7 Edge', 'Galaxy S8', 'Galaxy S8 Plus', 'Galaxy S9', 'Galaxy S9 Plus'];
+const SAMSUNG_NOTE = ['Galaxy Note 10', 'Galaxy Note 10 Plus', 'Galaxy Note 20', 'Galaxy Note 20 Ultra', 'Galaxy Note 8', 'Galaxy Note9', 'Galaxy Note9 Plus'];
+
+test('Samsung separates Phone and Tab first', () => {
+  assert.equal(samsungFamily('Galaxy S23'), 'Phone');
+  assert.equal(samsungFamily('Galaxy A14 5G'), 'Phone');
+  assert.equal(samsungFamily('Galaxy Tab S9'), 'Tab');
+  assert.equal(samsungFamily('Galaxy Tab A8'), 'Tab');
+});
+
+test('Samsung series are A, S, Note in that order', () => {
+  assert.equal(samsungSeries('Galaxy A13 5G'), 'A');
+  assert.equal(samsungSeries('Galaxy S23 Ultra'), 'S');
+  assert.equal(samsungSeries('Galaxy Note 20 Ultra'), 'Note');
+  assert.deepEqual(samsungSeriesList('Phone', ['Note', 'S', 'A']), ['A', 'S', 'Note']);
+  assert.equal(samsungSeriesLabel('Phone', 'A'), 'Série A');
+  assert.equal(samsungSeriesLabel('Phone', 'S'), 'Série S');
+  assert.equal(samsungSeriesLabel('Phone', 'Note'), 'Note');
+});
+
+test('Samsung models sort newest first inside a series', () => {
+  assert.deepEqual(samsungModelSort(SAMSUNG_S).slice(0, 7),
+    ['Galaxy S23 Ultra', 'Galaxy S23 Plus', 'Galaxy S23', 'Galaxy S22 Ultra', 'Galaxy S22 Plus', 'Galaxy S22', 'Galaxy S21 Ultra']);
+  assert.deepEqual(samsungModelSort(SAMSUNG_S).slice(-4),
+    ['Galaxy S7 Edge', 'Galaxy S7', 'Galaxy S6 Edge', 'Galaxy S6']);
+  assert.deepEqual(samsungModelSort(SAMSUNG_A),
+    ['Galaxy A20', 'Galaxy A14 5G', 'Galaxy A13 5G', 'Galaxy A13', 'Galaxy A12', 'Galaxy A11', 'Galaxy A10s', 'Galaxy A10', 'Galaxy A10e', 'Galaxy A04s', 'Galaxy A04', 'Galaxy A04e', 'Galaxy A03s', 'Galaxy A03', 'Galaxy A03 Core']);
+  assert.deepEqual(samsungModelSort(SAMSUNG_NOTE),
+    ['Galaxy Note 20 Ultra', 'Galaxy Note 20', 'Galaxy Note 10 Plus', 'Galaxy Note 10', 'Galaxy Note9 Plus', 'Galaxy Note9', 'Galaxy Note 8']);
+});
+
+test('the prices page has the Samsung Phone Tab level and one row per model', () => {
+  assert.ok(appJs.includes("tiles(fams, 'data-fam')"), 'Phone/Tab tiles exist');
+  assert.ok(appJs.includes('samsungSeriesLabel(fam,'), 'series tiles carry their labels');
+  assert.ok(appJs.includes('class="tiles rows"'), 'models render one per row');
+  const appCss = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.css'), 'utf8');
+  assert.ok(appCss.includes('.tiles.rows'), 'rows layout is styled');
+});

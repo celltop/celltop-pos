@@ -1196,6 +1196,53 @@ function priceModelGroups(brand, sub, models) {
   return null;
 }
 
+// Samsung ordering (owner, 2026-12-18): the first separation is Phone,
+// then Tab; the second is Série A, Série S, Note. Inside a series the
+// models show one per row, newest first, top trim first (Ultra, Plus,
+// base, FE, e). No Tab prices exist yet, so Tab appears only when a Tab
+// model is added to the list.
+function samsungFamily(model) {
+  return model.includes('Galaxy Tab') ? 'Tab' : 'Phone';
+}
+
+function samsungSeries(model) {
+  if (samsungFamily(model) === 'Tab') {
+    const m = /Tab\s+([A-Z])/.exec(model);
+    return m ? m[1] : 'Autres';
+  }
+  const rest = model.replace(/^Galaxy\s+/, '');
+  if (/^Note/.test(rest)) return 'Note';
+  const m = /^([A-Z])/.exec(rest);
+  return m ? m[1] : 'Autres';
+}
+
+function samsungSeriesList(fam, keys) {
+  const order = fam === 'Tab' ? ['S', 'A', 'Autres'] : ['A', 'S', 'Note', 'Z', 'Autres'];
+  return order.filter((k) => keys.includes(k));
+}
+
+function samsungSeriesLabel(fam, key) {
+  if (fam === 'Tab') return key === 'Autres' ? 'Autres' : 'Tab ' + key;
+  return { A: 'Série A', S: 'Série S', Note: 'Note', Z: 'Série Z', Autres: 'Autres' }[key] || key;
+}
+
+function samsungModelSort(models) {
+  const keyOf = (model) => {
+    const rest = model.replace(/^Galaxy\s+/, '');
+    let m = /^A(\d+)\s*(.*)$/.exec(rest);
+    if (m) return { gen: Number(m[1]), trim: { '5G': 0, 's': 1, '': 2, 'e': 3, 'Core': 4 }[m[2].trim()] ?? 2.5 };
+    m = /^S(\d+)\s*(.*)$/.exec(rest);
+    if (m) return { gen: Number(m[1]), trim: { 'Ultra': 0, '5G': 0.5, 'Plus': 1, 'Edge': 1.4, '': 2, 'FE': 3, 'FE 5G': 3, 'e': 4 }[m[2].trim()] ?? 2.5 };
+    m = /^Note\s*(\d+)\s*(.*)$/.exec(rest);
+    if (m) return { gen: Number(m[1]), trim: { 'Ultra': 0, 'Plus': 1, '': 2 }[m[2].trim()] ?? 2.5 };
+    return { gen: 0, trim: 9 };
+  };
+  return [...models].sort((a, b) => {
+    const ka = keyOf(a); const kb = keyOf(b);
+    return (kb.gen - ka.gen) || (ka.trim - kb.trim) || a.localeCompare(b, undefined, { numeric: true });
+  });
+}
+
 async function pagePrices(el) {
   const rows = await GET('/prices');
   // Drill-down by buttons, same as the register: brand, then model, then
@@ -1203,7 +1250,7 @@ async function pagePrices(el) {
   // brand's models fall into families (Apple: iPhone, iPad), a subcategory
   // level appears between brand and model. The filter box still searches
   // everything at once when something is typed.
-  let brand = null, sub = null, model = null;
+  let brand = null, fam = null, sub = null, model = null;
   el.innerHTML = pageTop('Repair price list', isRole('manager') ? '<button class="btn primary" id="new">+ Add price</button>' : '') + `
     <div class="card"><p class="muted small" style="margin-top:0">Used for quick quotes at check-in and by AI assistants connected over MCP.</p><input id="q" placeholder="Search all prices…"><div id="res" style="margin-top:10px"></div></div>`;
   // Stock box on every line: green count when the linked part is on the
@@ -1216,7 +1263,13 @@ async function pagePrices(el) {
   const tiles = (names, attr) => `<div class="tiles">${names.map((n) => `<button class="tile" ${attr}="${esc(n)}"><b>${esc(n)}</b></button>`).join('')}</div>`;
   // Model families inside a brand, from the first word of the model name
   // (iPhone 13, iPad Mini 4). One family means no subcategory level.
-  const subcats = () => priceFamilyOrder(brand, [...new Set(rows.filter((p) => p.brand === brand).map((p) => p.model.split(' ')[0]))]);
+  const subcats = () => {
+    if (brand === 'Samsung' && fam) {
+      return samsungSeriesList(fam, [...new Set(rows.filter((p) => p.brand === brand && samsungFamily(p.model) === fam).map((p) => samsungSeries(p.model)))]);
+    }
+    return priceFamilyOrder(brand, [...new Set(rows.filter((p) => p.brand === brand).map((p) => p.model.split(' ')[0]))]);
+  };
+  const subLabel = () => (brand === 'Samsung' && sub ? samsungSeriesLabel(fam, sub) : sub);
   const draw = () => {
     const q = $('#q').value.toLowerCase().trim();
     if (q) {
@@ -1225,23 +1278,38 @@ async function pagePrices(el) {
     } else if (!brand) {
       const brands = [...new Set(rows.map((p) => p.brand))].sort((a, b) => a.localeCompare(b));
       $('#res').innerHTML = brands.length ? tiles(brands, 'data-brand') : '<div class="empty">No prices yet.</div>';
+    } else if (brand === 'Samsung' && !fam) {
+      const fams = ['Phone', 'Tab'].filter((f) => rows.some((p) => p.brand === brand && samsungFamily(p.model) === f));
+      $('#res').innerHTML = `<div class="row" style="margin-bottom:10px"><button class="btn sm" id="back">← All brands</button><b>${esc(brand)}</b></div>` + tiles(fams, 'data-fam');
     } else if (!sub && subcats().length > 1) {
-      $('#res').innerHTML = `<div class="row" style="margin-bottom:10px"><button class="btn sm" id="back">← All brands</button><b>${esc(brand)}</b></div>` + tiles(subcats(), 'data-sub');
+      const subTiles = brand === 'Samsung'
+        ? `<div class="tiles">${subcats().map((n) => `<button class="tile" data-sub="${esc(n)}"><b>${esc(samsungSeriesLabel(fam, n))}</b></button>`).join('')}</div>`
+        : tiles(subcats(), 'data-sub');
+      $('#res').innerHTML = `<div class="row" style="margin-bottom:10px"><button class="btn sm" id="back">← ${esc(fam || 'All brands')}</button><b>${esc(brand)}${fam ? ' ' + esc(fam) : ''}</b></div>` + subTiles;
     } else if (!model) {
-      const models = [...new Set(rows.filter((p) => p.brand === brand && (!sub || p.model.startsWith(sub + ' ') || p.model === sub)).map((p) => p.model))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-      const groups = priceModelGroups(brand, sub, models);
-      const listing = groups
-        ? groups.map((g) => `<div style="margin-bottom:12px"><div class="muted small" style="margin-bottom:6px"><b>${esc(g.label)}</b></div>${tiles(g.models, 'data-model')}</div>`).join('')
-        : tiles(models, 'data-model');
-      $('#res').innerHTML = `<div class="row" style="margin-bottom:10px"><button class="btn sm" id="back">← ${esc(sub || brand)}</button><b>${esc(brand)}${sub ? ' ' + esc(sub) : ''}</b></div>` + listing;
+      const scoped = brand === 'Samsung'
+        ? rows.filter((p) => p.brand === brand && samsungFamily(p.model) === fam && (!sub || samsungSeries(p.model) === sub))
+        : rows.filter((p) => p.brand === brand && (!sub || p.model.startsWith(sub + ' ') || p.model === sub));
+      const models = [...new Set(scoped.map((p) => p.model))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+      let listing;
+      if (brand === 'Samsung') {
+        listing = `<div class="tiles rows">${samsungModelSort(models).map((n) => `<button class="tile" data-model="${esc(n)}"><b>${esc(n)}</b></button>`).join('')}</div>`;
+      } else {
+        const groups = priceModelGroups(brand, sub, models);
+        listing = groups
+          ? groups.map((g) => `<div style="margin-bottom:12px"><div class="muted small" style="margin-bottom:6px"><b>${esc(g.label)}</b></div>${tiles(g.models, 'data-model')}</div>`).join('')
+          : tiles(models, 'data-model');
+      }
+      $('#res').innerHTML = `<div class="row" style="margin-bottom:10px"><button class="btn sm" id="back">← ${esc(subLabel() || fam || brand)}</button><b>${esc(brand)}${fam ? ' ' + esc(fam) : ''}${sub ? ' · ' + esc(subLabel()) : ''}</b></div>` + listing;
     } else {
       const list = rows.filter((p) => p.brand === brand && p.model === model);
-      $('#res').innerHTML = `<div class="row" style="margin-bottom:10px"><button class="btn sm" id="back">← ${esc(sub || brand)} models</button><b>${esc(brand)} ${esc(model)}</b></div>` + serviceRows(list, false);
+      $('#res').innerHTML = `<div class="row" style="margin-bottom:10px"><button class="btn sm" id="back">← ${esc(subLabel() || brand)} models</button><b>${esc(brand)} ${esc(model)}</b></div>` + serviceRows(list, false);
     }
-    $$('[data-brand]', el).forEach((b) => (b.onclick = () => { brand = b.dataset.brand; sub = null; model = null; draw(); }));
+    $$('[data-brand]', el).forEach((b) => (b.onclick = () => { brand = b.dataset.brand; fam = null; sub = null; model = null; draw(); }));
+    $$('[data-fam]', el).forEach((b) => (b.onclick = () => { fam = b.dataset.fam; sub = null; model = null; draw(); }));
     $$('[data-sub]', el).forEach((b) => (b.onclick = () => { sub = b.dataset.sub; model = null; draw(); }));
     $$('[data-model]', el).forEach((b) => (b.onclick = () => { model = b.dataset.model; draw(); }));
-    if ($('#back')) $('#back').onclick = () => { if (model) model = null; else if (sub) sub = null; else brand = null; draw(); };
+    if ($('#back')) $('#back').onclick = () => { if (model) model = null; else if (sub) sub = null; else if (fam) fam = null; else brand = null; draw(); };
     $$('[data-e]', el).forEach((b) => (b.onclick = () => editPrice(rows.find((p) => p.id == b.dataset.e))));
     $$('[data-d]', el).forEach((b) => (b.onclick = act(async () => { await DEL('/prices/' + b.dataset.d); pagePrices(el); })));
   };
