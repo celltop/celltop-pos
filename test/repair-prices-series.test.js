@@ -146,3 +146,22 @@ test('Samsung A models group one row per last digit', () => {
   ]);
   assert.ok(appJs.includes('samsungAGroups(models)'), 'the A page renders the digit rows');
 });
+
+// Google (owner, 2026-12-18, "même stratégie"): Pixel models group one
+// row per generation, newest generation first; inside a row Pro XL,
+// then Pro, then the base model, then the a model. Display only — no
+// models added.
+const googleModelGroups = new Function(extractFn('googleModelGroups') + '; return googleModelGroups;')();
+
+test('Google Pixel models group one row per generation', () => {
+  const models = ['Pixel 10', 'Pixel 10 Pro', 'Pixel 10 Pro XL', 'Pixel 10a', 'Pixel 11', 'Pixel 11 Pro', 'Pixel 11 Pro XL', 'Pixel 6', 'Pixel 6 Pro', 'Pixel 6a', 'Pixel 7', 'Pixel 7 Pro', 'Pixel 7a', 'Pixel 8', 'Pixel 8 Pro', 'Pixel 8a', 'Pixel 9', 'Pixel 9 Pro', 'Pixel 9 Pro XL', 'Pixel 9a'];
+  assert.deepEqual(googleModelGroups(models), [
+    { label: 'Pixel 11', models: ['Pixel 11 Pro XL', 'Pixel 11 Pro', 'Pixel 11'] },
+    { label: 'Pixel 10', models: ['Pixel 10 Pro XL', 'Pixel 10 Pro', 'Pixel 10', 'Pixel 10a'] },
+    { label: 'Pixel 9', models: ['Pixel 9 Pro XL', 'Pixel 9 Pro', 'Pixel 9', 'Pixel 9a'] },
+    { label: 'Pixel 8', models: ['Pixel 8 Pro', 'Pixel 8', 'Pixel 8a'] },
+    { label: 'Pixel 7', models: ['Pixel 7 Pro', 'Pixel 7', 'Pixel 7a'] },
+    { label: 'Pixel 6', models: ['Pixel 6 Pro', 'Pixel 6', 'Pixel 6a'] },
+  ]);
+  assert.ok(appJs.includes('googleModelGroups(models)'), 'the Google page renders the generation rows');
+});

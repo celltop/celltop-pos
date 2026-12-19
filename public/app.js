@@ -1246,6 +1246,31 @@ function samsungAGroups(models) {
     .map(([, items]) => items.sort((a, b) => (a.num - b.num) || (a.v - b.v)).map((x) => x.model));
 }
 
+// Google gets the same treatment (owner, 2026-12-18): Pixel models
+// group one row per generation, newest generation first; inside a
+// row Pro XL, then Pro Fold, then Pro, then the base model, then
+// the a model.
+function googleModelGroups(models) {
+  const rank = (name) => {
+    if (/Pro XL/.test(name)) return 0;
+    if (/Pro Fold/.test(name)) return 1;
+    if (/Pro/.test(name)) return 2;
+    if (/a$/.test(name)) return 4;
+    return 3;
+  };
+  const byGen = new Map();
+  for (const model of models) {
+    const m = /^Pixel (\d+)/.exec(model);
+    if (!m) continue;
+    const gen = Number(m[1]);
+    if (!byGen.has(gen)) byGen.set(gen, []);
+    byGen.get(gen).push(model);
+  }
+  return [...byGen.entries()]
+    .sort((a, b) => b[0] - a[0])
+    .map(([gen, items]) => ({ label: 'Pixel ' + gen, models: items.sort((a, b) => rank(a) - rank(b)) }));
+}
+
 function samsungModelSort(models) {
   const keyOf = (model) => {
     const rest = model.replace(/^Galaxy\s+/, '');
@@ -1316,6 +1341,8 @@ async function pagePrices(el) {
         listing = samsungAGroups(models).map((row) => `<div style="margin-bottom:8px">${tiles(row, 'data-model')}</div>`).join('');
       } else if (brand === 'Samsung') {
         listing = `<div class="tiles rows">${samsungModelSort(models).map((n) => `<button class="tile" data-model="${esc(n)}"><b>${esc(n)}</b></button>`).join('')}</div>`;
+      } else if (brand === 'Google') {
+        listing = googleModelGroups(models).map((g) => `<div style="margin-bottom:12px"><div class="muted small" style="margin-bottom:6px"><b>${esc(g.label)}</b></div>${tiles(g.models, 'data-model')}</div>`).join('');
       } else {
         const groups = priceModelGroups(brand, sub, models);
         listing = groups
