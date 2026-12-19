@@ -1170,7 +1170,7 @@ function priceModelGroups(brand, sub, models) {
     const groups = new Map();
     for (const model of models) {
       const k = keyOf(model);
-      if (!groups.has(k.series)) groups.set(k.series, { label: 'iPhone ' + k.series, seriesRank: k.seriesRank, items: [] });
+      if (!groups.has(k.series)) groups.set(k.series, { label: 'Série ' + k.series, seriesRank: k.seriesRank, items: [] });
       groups.get(k.series).items.push({ model, k });
     }
     return [...groups.values()]
@@ -1268,7 +1268,36 @@ function googleModelGroups(models) {
   }
   return [...byGen.entries()]
     .sort((a, b) => b[0] - a[0])
-    .map(([gen, items]) => ({ label: 'Pixel ' + gen, models: items.sort((a, b) => rank(a) - rank(b)) }));
+    .map(([gen, items]) => ({ label: 'Série ' + gen, models: items.sort((a, b) => rank(a) - rank(b)) }));
+}
+
+// Samsung S joins the generation rows (owner, 2026-12-18): one row
+// per generation labelled "Série NN", like iPhone and Pixel. Inside
+// a row: Ultra, Plus, base, then Edge, FE, 5G and e variants.
+function samsungSGroups(models) {
+  const rank = (suffix) => {
+    if (suffix === 'Ultra') return 0;
+    if (suffix === 'Plus') return 1;
+    if (suffix === '') return 2;
+    if (suffix === 'Edge') return 3;
+    if (suffix.startsWith('FE')) return 4;
+    if (suffix === '5G') return 5;
+    return 6;
+  };
+  const byGen = new Map();
+  for (const model of models) {
+    const m = /^S(\d+)\s*(.*)$/.exec(model.replace(/^Galaxy\s+/, ''));
+    if (!m) continue;
+    const gen = Number(m[1]);
+    if (!byGen.has(gen)) byGen.set(gen, []);
+    byGen.get(gen).push({ model, r: rank(m[2].trim()) });
+  }
+  return [...byGen.entries()]
+    .sort((a, b) => b[0] - a[0])
+    .map(([gen, items]) => ({
+      label: 'Série ' + gen,
+      models: items.sort((a, b) => (a.r - b.r) || a.model.localeCompare(b.model, undefined, { numeric: true })).map((x) => x.model),
+    }));
 }
 
 function samsungModelSort(models) {
@@ -1339,6 +1368,8 @@ async function pagePrices(el) {
       let listing;
       if (brand === 'Samsung' && sub === 'A') {
         listing = samsungAGroups(models).map((row) => `<div style="margin-bottom:8px">${tiles(row, 'data-model')}</div>`).join('');
+      } else if (brand === 'Samsung' && sub === 'S') {
+        listing = samsungSGroups(models).map((g) => `<div style="margin-bottom:12px"><div class="muted small" style="margin-bottom:6px"><b>${esc(g.label)}</b></div>${tiles(g.models, 'data-model')}</div>`).join('');
       } else if (brand === 'Samsung') {
         listing = `<div class="tiles rows">${samsungModelSort(models).map((n) => `<button class="tile" data-model="${esc(n)}"><b>${esc(n)}</b></button>`).join('')}</div>`;
       } else if (brand === 'Google') {

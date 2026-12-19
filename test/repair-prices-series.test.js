@@ -45,15 +45,15 @@ const IPHONES = ['iPhone 11', 'iPhone 11 Pro', 'iPhone 11 Pro Max', 'iPhone 12',
 test('iPhone models group one row per series, newest series first', () => {
   const groups = priceModelGroups('Apple', 'iPhone', IPHONES);
   assert.deepEqual(groups.map((g) => g.label),
-    ['iPhone 17', 'iPhone 16', 'iPhone 15', 'iPhone 14', 'iPhone 13', 'iPhone 12', 'iPhone 11', 'iPhone X', 'iPhone SE', 'iPhone 8', 'iPhone 7', 'iPhone 6', 'iPhone 5']);
+    ['Série 17', 'Série 16', 'Série 15', 'Série 14', 'Série 13', 'Série 12', 'Série 11', 'Série X', 'Série SE', 'Série 8', 'Série 7', 'Série 6', 'Série 5']);
   assert.deepEqual(groups.flatMap((g) => g.models).length, IPHONES.length);
 });
 
 test('inside a series row the top trim comes first', () => {
   const groups = priceModelGroups('Apple', 'iPhone', IPHONES);
   const byLabel = Object.fromEntries(groups.map((g) => [g.label, g.models]));
-  assert.deepEqual(byLabel['iPhone 17'], ['iPhone 17 Pro Max', 'iPhone 17 Pro', 'iPhone 17 Air', 'iPhone 17', 'iPhone 17e']);
-  assert.deepEqual(byLabel['iPhone 16'], ['iPhone 16 Pro Max', 'iPhone 16 Pro', 'iPhone 16', 'iPhone 16 Plus', 'iPhone 16e']);
+  assert.deepEqual(byLabel['Série 17'], ['iPhone 17 Pro Max', 'iPhone 17 Pro', 'iPhone 17 Air', 'iPhone 17', 'iPhone 17e']);
+  assert.deepEqual(byLabel['Série 16'], ['iPhone 16 Pro Max', 'iPhone 16 Pro', 'iPhone 16', 'iPhone 16 Plus', 'iPhone 16e']);
   assert.deepEqual(byLabel['iPhone 13'], ['iPhone 13 Pro Max', 'iPhone 13 Pro', 'iPhone 13', 'iPhone 13 Mini']);
   assert.deepEqual(byLabel['iPhone X'], ['iPhone XS Max', 'iPhone XS', 'iPhone XR', 'iPhone X']);
   assert.deepEqual(byLabel['iPhone SE'], ['iPhone SE 3 2022', 'iPhone SE 2020', 'iPhone SE 2016', 'iPhone SE']);
@@ -156,12 +156,31 @@ const googleModelGroups = new Function(extractFn('googleModelGroups') + '; retur
 test('Google Pixel models group one row per generation', () => {
   const models = ['Pixel 10', 'Pixel 10 Pro', 'Pixel 10 Pro XL', 'Pixel 10a', 'Pixel 11', 'Pixel 11 Pro', 'Pixel 11 Pro XL', 'Pixel 6', 'Pixel 6 Pro', 'Pixel 6a', 'Pixel 7', 'Pixel 7 Pro', 'Pixel 7a', 'Pixel 8', 'Pixel 8 Pro', 'Pixel 8a', 'Pixel 9', 'Pixel 9 Pro', 'Pixel 9 Pro XL', 'Pixel 9a'];
   assert.deepEqual(googleModelGroups(models), [
-    { label: 'Pixel 11', models: ['Pixel 11 Pro XL', 'Pixel 11 Pro', 'Pixel 11'] },
-    { label: 'Pixel 10', models: ['Pixel 10 Pro XL', 'Pixel 10 Pro', 'Pixel 10', 'Pixel 10a'] },
-    { label: 'Pixel 9', models: ['Pixel 9 Pro XL', 'Pixel 9 Pro', 'Pixel 9', 'Pixel 9a'] },
-    { label: 'Pixel 8', models: ['Pixel 8 Pro', 'Pixel 8', 'Pixel 8a'] },
-    { label: 'Pixel 7', models: ['Pixel 7 Pro', 'Pixel 7', 'Pixel 7a'] },
-    { label: 'Pixel 6', models: ['Pixel 6 Pro', 'Pixel 6', 'Pixel 6a'] },
+    { label: 'Série 11', models: ['Pixel 11 Pro XL', 'Pixel 11 Pro', 'Pixel 11'] },
+    { label: 'Série 10', models: ['Pixel 10 Pro XL', 'Pixel 10 Pro', 'Pixel 10', 'Pixel 10a'] },
+    { label: 'Série 9', models: ['Pixel 9 Pro XL', 'Pixel 9 Pro', 'Pixel 9', 'Pixel 9a'] },
+    { label: 'Série 8', models: ['Pixel 8 Pro', 'Pixel 8', 'Pixel 8a'] },
+    { label: 'Série 7', models: ['Pixel 7 Pro', 'Pixel 7', 'Pixel 7a'] },
+    { label: 'Série 6', models: ['Pixel 6 Pro', 'Pixel 6', 'Pixel 6a'] },
   ]);
   assert.ok(appJs.includes('googleModelGroups(models)'), 'the Google page renders the generation rows');
+});
+
+// Row labels (owner, 2026-12-18): every generation row is labelled
+// "Série NN" — iPhone, Pixel and Samsung S alike. Samsung S models
+// group one row per generation with that label; inside a row Ultra,
+// Plus, base, then the rest (Edge, FE, 5G, e).
+const samsungSGroups = new Function(extractFn('samsungSGroups') + '; return samsungSGroups;')();
+
+test('Samsung S models group one row per generation labelled Série NN', () => {
+  const models = ['Galaxy S10', 'Galaxy S10 5G', 'Galaxy S10 Plus', 'Galaxy S10e', 'Galaxy S20', 'Galaxy S20 FE', 'Galaxy S20 Plus', 'Galaxy S20 Ultra', 'Galaxy S21', 'Galaxy S21 FE 5G', 'Galaxy S21 Plus', 'Galaxy S21 Ultra', 'Galaxy S22', 'Galaxy S22 Plus', 'Galaxy S22 Ultra', 'Galaxy S23', 'Galaxy S23 Plus', 'Galaxy S23 Ultra', 'Galaxy S24', 'Galaxy S24 Plus', 'Galaxy S24 Ultra', 'Galaxy S25', 'Galaxy S25 Plus', 'Galaxy S25 Ultra', 'Galaxy S26', 'Galaxy S26 Plus', 'Galaxy S26 Ultra', 'Galaxy S6', 'Galaxy S6 Edge', 'Galaxy S7', 'Galaxy S7 Edge', 'Galaxy S8', 'Galaxy S8 Plus', 'Galaxy S9', 'Galaxy S9 Plus'];
+  const groups = samsungSGroups(models);
+  assert.deepEqual(groups.map((g) => g.label),
+    ['Série 26', 'Série 25', 'Série 24', 'Série 23', 'Série 22', 'Série 21', 'Série 20', 'Série 10', 'Série 9', 'Série 8', 'Série 7', 'Série 6']);
+  const byLabel = Object.fromEntries(groups.map((g) => [g.label, g.models]));
+  assert.deepEqual(byLabel['Série 25'], ['Galaxy S25 Ultra', 'Galaxy S25 Plus', 'Galaxy S25']);
+  assert.deepEqual(byLabel['Série 20'], ['Galaxy S20 Ultra', 'Galaxy S20 Plus', 'Galaxy S20', 'Galaxy S20 FE']);
+  assert.deepEqual(byLabel['Série 10'], ['Galaxy S10 Plus', 'Galaxy S10', 'Galaxy S10 5G', 'Galaxy S10e']);
+  assert.deepEqual(byLabel['Série 7'], ['Galaxy S7', 'Galaxy S7 Edge']);
+  assert.ok(appJs.includes('samsungSGroups(models)'), 'the S page renders the Série rows');
 });
