@@ -1226,6 +1226,26 @@ function samsungSeriesLabel(fam, key) {
   return { A: 'Série A', S: 'Série S', Note: 'Note', Z: 'Série Z', Autres: 'Autres' }[key] || key;
 }
 
+// Inside Série A the models group by their last digit (owner,
+// 2026-12-18): A07, A17, A57 share a row, A05, A15, A25, A35, A55 the
+// next one. Newest digit row first, ascending inside a row, variants
+// right after their base model.
+function samsungAGroups(models) {
+  const variant = { '': 0, '5G': 1, 's': 2, 'e': 3, 'Core': 4 };
+  const rows = new Map();
+  for (const model of models) {
+    const m = /^A(\d+)\s*(.*)$/.exec(model.replace(/^Galaxy\s+/, ''));
+    if (!m) continue;
+    const num = Number(m[1]);
+    const digit = num % 10;
+    if (!rows.has(digit)) rows.set(digit, []);
+    rows.get(digit).push({ model, num, v: variant[m[2].trim()] ?? 5 });
+  }
+  return [...rows.entries()]
+    .sort((a, b) => b[0] - a[0])
+    .map(([, items]) => items.sort((a, b) => (a.num - b.num) || (a.v - b.v)).map((x) => x.model));
+}
+
 function samsungModelSort(models) {
   const keyOf = (model) => {
     const rest = model.replace(/^Galaxy\s+/, '');
@@ -1292,7 +1312,9 @@ async function pagePrices(el) {
         : rows.filter((p) => p.brand === brand && (!sub || p.model.startsWith(sub + ' ') || p.model === sub));
       const models = [...new Set(scoped.map((p) => p.model))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
       let listing;
-      if (brand === 'Samsung') {
+      if (brand === 'Samsung' && sub === 'A') {
+        listing = samsungAGroups(models).map((row) => `<div style="margin-bottom:8px">${tiles(row, 'data-model')}</div>`).join('');
+      } else if (brand === 'Samsung') {
         listing = `<div class="tiles rows">${samsungModelSort(models).map((n) => `<button class="tile" data-model="${esc(n)}"><b>${esc(n)}</b></button>`).join('')}</div>`;
       } else {
         const groups = priceModelGroups(brand, sub, models);

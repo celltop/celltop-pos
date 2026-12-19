@@ -124,3 +124,25 @@ test('the prices page has the Samsung Phone Tab level and one row per model', ()
   const appCss = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.css'), 'utf8');
   assert.ok(appCss.includes('.tiles.rows'), 'rows layout is styled');
 });
+
+// Samsung A rows (owner, 2026-12-18): inside Série A, models group by
+// their last digit — A07, A17, A57 on one row; A05, A15, A25, A35, A55
+// on the next — newest digit row first, ascending inside a row,
+// variants right after their base model.
+const samsungAGroups = new Function(extractFn('samsungAGroups') + '; return samsungAGroups;')();
+
+const SAMSUNG_A_ALL = ['Galaxy A03', 'Galaxy A03 Core', 'Galaxy A03s', 'Galaxy A04', 'Galaxy A04e', 'Galaxy A04s', 'Galaxy A05', 'Galaxy A06', 'Galaxy A07', 'Galaxy A10', 'Galaxy A10e', 'Galaxy A10s', 'Galaxy A11', 'Galaxy A12', 'Galaxy A13', 'Galaxy A13 5G', 'Galaxy A14 5G', 'Galaxy A15', 'Galaxy A16', 'Galaxy A17', 'Galaxy A20', 'Galaxy A21', 'Galaxy A22', 'Galaxy A23', 'Galaxy A24', 'Galaxy A25', 'Galaxy A26', 'Galaxy A30', 'Galaxy A32', 'Galaxy A33', 'Galaxy A34', 'Galaxy A35', 'Galaxy A36', 'Galaxy A50', 'Galaxy A51', 'Galaxy A52', 'Galaxy A53', 'Galaxy A54', 'Galaxy A55', 'Galaxy A56', 'Galaxy A57'];
+
+test('Samsung A models group one row per last digit', () => {
+  assert.deepEqual(samsungAGroups(SAMSUNG_A_ALL), [
+    ['Galaxy A07', 'Galaxy A17', 'Galaxy A57'],
+    ['Galaxy A06', 'Galaxy A16', 'Galaxy A26', 'Galaxy A36', 'Galaxy A56'],
+    ['Galaxy A05', 'Galaxy A15', 'Galaxy A25', 'Galaxy A35', 'Galaxy A55'],
+    ['Galaxy A04', 'Galaxy A04s', 'Galaxy A04e', 'Galaxy A14 5G', 'Galaxy A24', 'Galaxy A34', 'Galaxy A54'],
+    ['Galaxy A03', 'Galaxy A03s', 'Galaxy A03 Core', 'Galaxy A13', 'Galaxy A13 5G', 'Galaxy A23', 'Galaxy A33', 'Galaxy A53'],
+    ['Galaxy A12', 'Galaxy A22', 'Galaxy A32', 'Galaxy A52'],
+    ['Galaxy A11', 'Galaxy A21', 'Galaxy A51'],
+    ['Galaxy A10', 'Galaxy A10s', 'Galaxy A10e', 'Galaxy A20', 'Galaxy A30', 'Galaxy A50'],
+  ]);
+  assert.ok(appJs.includes('samsungAGroups(models)'), 'the A page renders the digit rows');
+});
