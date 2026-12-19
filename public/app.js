@@ -22,9 +22,23 @@ const isRole = (r) => ({ tech: 1, manager: 2, admin: 3 }[ME?.role] >= { tech: 1,
 // from the catalog instead of being typed freehand.
 const MODEL_CATALOG = {
   Apple: [
-    'MacBook Air 13 2020', 'MacBook Air 13 M3', 'MacBook Air 13 M4', 'MacBook Air 15 M3',
-    'MacBook Air 15 M4', 'MacBook Air M1', 'MacBook Air M2', 'MacBook Pro 13 M1', 'MacBook Pro 13 M2',
-    'MacBook Pro 14 M3', 'MacBook Pro 14 M4', 'MacBook Pro 16 M4', 'iPad 10', 'iPad 2025', 'iPad 5',
+    'MacBook Air 13 M5', 'MacBook Air 15 M5', 'MacBook Air 13 M4', 'MacBook Air 15 M4',
+    'MacBook Air 13 M3', 'MacBook Air 15 M3', 'MacBook Air 13 M2', 'MacBook Air 15 M2',
+    'MacBook Air 13 M1', 'MacBook Air 13 2020 Intel', 'MacBook Air 13 2019', 'MacBook Air 13 2018',
+    'MacBook Air 13 2017', 'MacBook Air 11 2015', 'MacBook Air 13 2015', 'MacBook Air 11 2014',
+    'MacBook Air 13 2014', 'MacBook Air 11 2013', 'MacBook Air 13 2013', 'MacBook Air 11 2012',
+    'MacBook Air 13 2012', 'MacBook Air 11 2011', 'MacBook Air 13 2011', 'MacBook Pro 14 M6',
+    'MacBook Pro 14 PROLED XDR', 'MacBook Pro 16 PROLED XDR', 'MacBook Pro 14 M5', 'MacBook Pro 14 M5 Pro',
+    'MacBook Pro 16 M5 Pro', 'MacBook Pro 14 M4', 'MacBook Pro 16 M4', 'MacBook Pro 14 M3',
+    'MacBook Pro 16 M3', 'MacBook Pro 13 M2', 'MacBook Pro 14 M2 Pro', 'MacBook Pro 16 M2 Pro',
+    'MacBook Pro 13 M1', 'MacBook Pro 14 M1 Pro', 'MacBook Pro 16 M1 Pro', 'MacBook Pro 13 2019',
+    'MacBook Pro 15 2019', 'MacBook Pro 16 2019', 'MacBook Pro 13 2020 Intel', 'MacBook Pro 13 2018',
+    'MacBook Pro 15 2018', 'MacBook Pro 13 2017', 'MacBook Pro 15 2017', 'MacBook Pro 13 2016',
+    'MacBook Pro 15 2016', 'MacBook Pro 13 2015', 'MacBook Pro 15 2015', 'MacBook Pro 13 2014',
+    'MacBook Pro 15 2014', 'MacBook Pro 13 2013', 'MacBook Pro 15 2013', 'MacBook Pro 13 Retina 2012',
+    'MacBook Pro 13 2012', 'MacBook Pro 15 Retina 2012', 'MacBook Pro 15 2012', 'MacBook Pro 13 2011',
+    'MacBook Pro 15 2011', 'MacBook Pro 17 2011', 'MacBook Neo 13', 'MacBook 12 (2015-2017)',
+    'iPad 10', 'iPad 2025', 'iPad 5',
     'iPad 6', 'iPad 7', 'iPad 8', 'iPad 9', 'iPad Air 11 2024', 'iPad Air 3', 'iPad Air 4', 'iPad Air 5',
     'iPad Mini 1', 'iPad Mini 2', 'iPad Mini 2024', 'iPad Mini 3', 'iPad Mini 4', 'iPad Mini 5',
     'iPad Mini 6', 'iPad Pro 11 2024', 'iPad Pro 12.9 2022', 'iPhone 11', 'iPhone 11 Pro',
@@ -1145,9 +1159,11 @@ async function pageItem(el, id) {
 // the models are grouped one row per series, newest series first, and
 // inside a row the top trim comes first (Pro Max, Pro, base, Plus,
 // Mini, e). iPad models form one row per line (Mini), newest first.
+// MacBook follows iPad (owner, 2026-12-19): its models group by family
+// (Air, Pro, Neo, 12-inch), one row per generation inside Air and Pro.
 // Other brands keep the flat alphabetical model list.
 function priceFamilyOrder(brand, names) {
-  const pref = brand === 'Apple' ? ['iPhone', 'iPad'] : [];
+  const pref = brand === 'Apple' ? ['iPhone', 'iPad', 'MacBook'] : [];
   const rank = (n) => { const i = pref.indexOf(n); return i === -1 ? 99 : i; };
   return [...names].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
 }
@@ -1192,6 +1208,56 @@ function priceModelGroups(brand, sub, models) {
       groups.get(line).items.push({ model, num });
     }
     return [...groups.values()].map((g) => ({ label: g.label, models: g.items.sort((a, b) => b.num - a.num).map((x) => x.model) }));
+  }
+  if (sub === 'MacBook') {
+    // MacBook (owner, 2026-12-19, 64 models back to 2011): families in
+    // the order Air, Pro, Neo, then the 12-inch. Inside Air and Pro the
+    // models group one row per generation, newest first — chip
+    // generations ahead of the Intel years — with the PROLED XDR Pros
+    // on their own row between M6 and M5 (rank 5.5). Chip rows are
+    // labelled "MacBook Air · Série M5", year rows "MacBook Air · 2015"
+    // (no "Série"); Neo and the 12-inch stand alone, one group under
+    // the family name. Inside a row: sizes ascending, Retina before
+    // non-Retina at the same size (2012), and the base variant before
+    // its "Pro" variant (14 M5 before 14 M5 Pro).
+    const famOf = (model) => {
+      if (model.startsWith('MacBook Air')) return { fam: 'MacBook Air', famRank: 0 };
+      if (model.startsWith('MacBook Pro')) return { fam: 'MacBook Pro', famRank: 1 };
+      if (model.startsWith('MacBook Neo')) return { fam: 'MacBook Neo', famRank: 2 };
+      return { fam: 'MacBook 12', famRank: 3 };
+    };
+    const keyOf = (model) => {
+      const f = famOf(model);
+      const rest = model.slice(f.fam.length).trim();
+      const size = parseInt(rest, 10) || 0;
+      const tail = rest.replace(/^\d+\s*/, '');
+      let gen = ''; let genRank = -9999;
+      const chip = /^M(\d+)/.exec(tail);
+      if (tail.startsWith('PROLED')) { gen = 'PROLED XDR'; genRank = 5.5; } else if (chip) { gen = 'M' + chip[1]; genRank = Number(chip[1]); } else {
+        const year = /(\d{4})/.exec(tail) || /(\d{4})/.exec(model);
+        if (year) { gen = year[1]; genRank = Number(year[1]) - 3000; }
+      }
+      return { ...f, size, gen, genRank, retina: tail.includes('Retina') ? 0 : 1, variant: / Pro$/.test(model) ? 1 : 0 };
+    };
+    const groups = new Map();
+    for (const model of models) {
+      const k = keyOf(model);
+      const solo = k.famRank >= 2;
+      const gk = solo ? k.fam : k.fam + '|' + k.gen;
+      if (!groups.has(gk)) {
+        const label = solo ? k.fam : k.fam + ' · ' + (k.gen === 'PROLED XDR' ? 'PROLED XDR' : /^\d{4}$/.test(k.gen) ? k.gen : 'Série ' + k.gen);
+        groups.set(gk, { label, famRank: k.famRank, genRank: k.genRank, items: [] });
+      }
+      groups.get(gk).items.push({ model, k });
+    }
+    return [...groups.values()]
+      .sort((a, b) => (a.famRank - b.famRank) || (b.genRank - a.genRank))
+      .map((g) => ({
+        label: g.label,
+        models: g.items
+          .sort((a, b) => (a.k.size - b.k.size) || (a.k.retina - b.k.retina) || (a.k.variant - b.k.variant) || a.model.localeCompare(b.model, undefined, { numeric: true }))
+          .map((x) => x.model),
+      }));
   }
   return null;
 }
