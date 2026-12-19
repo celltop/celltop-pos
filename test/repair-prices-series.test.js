@@ -54,10 +54,10 @@ test('inside a series row the top trim comes first', () => {
   const byLabel = Object.fromEntries(groups.map((g) => [g.label, g.models]));
   assert.deepEqual(byLabel['Série 17'], ['iPhone 17 Pro Max', 'iPhone 17 Pro', 'iPhone 17 Air', 'iPhone 17', 'iPhone 17e']);
   assert.deepEqual(byLabel['Série 16'], ['iPhone 16 Pro Max', 'iPhone 16 Pro', 'iPhone 16', 'iPhone 16 Plus', 'iPhone 16e']);
-  assert.deepEqual(byLabel['iPhone 13'], ['iPhone 13 Pro Max', 'iPhone 13 Pro', 'iPhone 13', 'iPhone 13 Mini']);
-  assert.deepEqual(byLabel['iPhone X'], ['iPhone XS Max', 'iPhone XS', 'iPhone XR', 'iPhone X']);
-  assert.deepEqual(byLabel['iPhone SE'], ['iPhone SE 3 2022', 'iPhone SE 2020', 'iPhone SE 2016', 'iPhone SE']);
-  assert.deepEqual(byLabel['iPhone 6'], ['iPhone 6S Plus', 'iPhone 6S', 'iPhone 6', 'iPhone 6 Plus']);
+  assert.deepEqual(byLabel['Série 13'], ['iPhone 13 Pro Max', 'iPhone 13 Pro', 'iPhone 13', 'iPhone 13 Mini']);
+  assert.deepEqual(byLabel['Série X'], ['iPhone XS Max', 'iPhone XS', 'iPhone XR', 'iPhone X']);
+  assert.deepEqual(byLabel['Série SE'], ['iPhone SE 3 2022', 'iPhone SE 2020', 'iPhone SE 2016', 'iPhone SE']);
+  assert.deepEqual(byLabel['Série 6'], ['iPhone 6S Plus', 'iPhone 6S', 'iPhone 6', 'iPhone 6 Plus']);
 });
 
 test('iPad models form one row per line, newest first', () => {
