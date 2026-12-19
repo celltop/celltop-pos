@@ -37,8 +37,8 @@ test('Apple families come iPhone first, then iPad', () => {
 
 const IPHONES = ['iPhone 11', 'iPhone 11 Pro', 'iPhone 11 Pro Max', 'iPhone 12', 'iPhone 12 Mini', 'iPhone 12 Pro', 'iPhone 12 Pro Max',
   'iPhone 13', 'iPhone 13 Mini', 'iPhone 13 Pro', 'iPhone 13 Pro Max', 'iPhone 14', 'iPhone 14 Plus', 'iPhone 14 Pro', 'iPhone 14 Pro Max',
-  'iPhone 15', 'iPhone 15 Plus', 'iPhone 15 Pro', 'iPhone 15 Pro Max', 'iPhone 16', 'iPhone 16 Plus', 'iPhone 16 Pro', 'iPhone 16 Pro Max',
-  'iPhone 17', 'iPhone 17 Pro', 'iPhone 17 Pro Max', 'iPhone 5', 'iPhone 5C', 'iPhone 5S', 'iPhone 6', 'iPhone 6 Plus', 'iPhone 6S', 'iPhone 6S Plus',
+  'iPhone 15', 'iPhone 15 Plus', 'iPhone 15 Pro', 'iPhone 15 Pro Max', 'iPhone 16', 'iPhone 16 Plus', 'iPhone 16 Pro', 'iPhone 16 Pro Max', 'iPhone 16e',
+  'iPhone 17', 'iPhone 17 Air', 'iPhone 17 Pro', 'iPhone 17 Pro Max', 'iPhone 17e', 'iPhone 5', 'iPhone 5C', 'iPhone 5S', 'iPhone 6', 'iPhone 6 Plus', 'iPhone 6S', 'iPhone 6S Plus',
   'iPhone 7', 'iPhone 7 Plus', 'iPhone 8', 'iPhone 8 Plus', 'iPhone SE', 'iPhone SE 2016', 'iPhone SE 2020', 'iPhone SE 3 2022',
   'iPhone X', 'iPhone XR', 'iPhone XS', 'iPhone XS Max'];
 
@@ -52,8 +52,8 @@ test('iPhone models group one row per series, newest series first', () => {
 test('inside a series row the top trim comes first', () => {
   const groups = priceModelGroups('Apple', 'iPhone', IPHONES);
   const byLabel = Object.fromEntries(groups.map((g) => [g.label, g.models]));
-  assert.deepEqual(byLabel['iPhone 17'], ['iPhone 17 Pro Max', 'iPhone 17 Pro', 'iPhone 17']);
-  assert.deepEqual(byLabel['iPhone 16'], ['iPhone 16 Pro Max', 'iPhone 16 Pro', 'iPhone 16', 'iPhone 16 Plus']);
+  assert.deepEqual(byLabel['iPhone 17'], ['iPhone 17 Pro Max', 'iPhone 17 Pro', 'iPhone 17 Air', 'iPhone 17', 'iPhone 17e']);
+  assert.deepEqual(byLabel['iPhone 16'], ['iPhone 16 Pro Max', 'iPhone 16 Pro', 'iPhone 16', 'iPhone 16 Plus', 'iPhone 16e']);
   assert.deepEqual(byLabel['iPhone 13'], ['iPhone 13 Pro Max', 'iPhone 13 Pro', 'iPhone 13', 'iPhone 13 Mini']);
   assert.deepEqual(byLabel['iPhone X'], ['iPhone XS Max', 'iPhone XS', 'iPhone XR', 'iPhone X']);
   assert.deepEqual(byLabel['iPhone SE'], ['iPhone SE 3 2022', 'iPhone SE 2020', 'iPhone SE 2016', 'iPhone SE']);

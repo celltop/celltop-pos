@@ -1155,7 +1155,7 @@ function priceFamilyOrder(brand, names) {
 function priceModelGroups(brand, sub, models) {
   if (brand !== 'Apple') return null;
   if (sub === 'iPhone') {
-    const trimRank = { 'Pro Max': 0, 'S Max': 0, 'S Plus': 0, 'Pro': 1, 'S': 1, 'R': 1.5, '': 2, 'Plus': 3, 'Mini': 4, 'e': 5, 'C': 6 };
+    const trimRank = { 'Pro Max': 0, 'S Max': 0, 'S Plus': 0, 'Pro': 1, 'S': 1, 'R': 1.5, 'Air': 1.8, '': 2, 'Plus': 3, 'Mini': 4, 'e': 5, 'C': 6 };
     const keyOf = (model) => {
       const rest = model.replace(/^iPhone\s+/, '');
       if (/^SE\b/.test(rest)) {
