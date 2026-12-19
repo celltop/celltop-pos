@@ -1140,6 +1140,62 @@ async function pageItem(el, id) {
 }
 
 // ------------------------------------------------------------------ repair price list
+// Repair Prices ordering (owner, 2026-12-18): under Apple the families
+// come iPhone first, then iPad, instead of alphabetical. Under iPhone
+// the models are grouped one row per series, newest series first, and
+// inside a row the top trim comes first (Pro Max, Pro, base, Plus,
+// Mini, e). iPad models form one row per line (Mini), newest first.
+// Other brands keep the flat alphabetical model list.
+function priceFamilyOrder(brand, names) {
+  const pref = brand === 'Apple' ? ['iPhone', 'iPad'] : [];
+  const rank = (n) => { const i = pref.indexOf(n); return i === -1 ? 99 : i; };
+  return [...names].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
+}
+
+function priceModelGroups(brand, sub, models) {
+  if (brand !== 'Apple') return null;
+  if (sub === 'iPhone') {
+    const trimRank = { 'Pro Max': 0, 'S Max': 0, 'S Plus': 0, 'Pro': 1, 'S': 1, 'R': 1.5, '': 2, 'Plus': 3, 'Mini': 4, 'e': 5, 'C': 6 };
+    const keyOf = (model) => {
+      const rest = model.replace(/^iPhone\s+/, '');
+      if (/^SE\b/.test(rest)) {
+        const year = /20\d{2}/.exec(rest);
+        return { series: 'SE', seriesRank: -9.5, trim: '', year: year ? Number(year[0]) : 0 };
+      }
+      const m = /^(\d+|X)\s*(.*)$/.exec(rest);
+      if (!m) return { series: rest, seriesRank: 0, trim: '', year: 0 };
+      const gen = m[1] === 'X' ? 10 : parseInt(m[1], 10);
+      return { series: m[1], seriesRank: -gen, trim: m[2].trim(), year: 0 };
+    };
+    const groups = new Map();
+    for (const model of models) {
+      const k = keyOf(model);
+      if (!groups.has(k.series)) groups.set(k.series, { label: 'iPhone ' + k.series, seriesRank: k.seriesRank, items: [] });
+      groups.get(k.series).items.push({ model, k });
+    }
+    return [...groups.values()]
+      .sort((a, b) => a.seriesRank - b.seriesRank)
+      .map((g) => ({
+        label: g.label,
+        models: g.items
+          .sort((a, b) => (b.k.year - a.k.year) || ((trimRank[a.k.trim] ?? 2.5) - (trimRank[b.k.trim] ?? 2.5)) || a.model.localeCompare(b.model, undefined, { numeric: true }))
+          .map((x) => x.model),
+      }));
+  }
+  if (sub === 'iPad') {
+    const groups = new Map();
+    for (const model of models) {
+      const m = /^(.*?)\s*(\d+)$/.exec(model.replace(/^iPad\s+/, ''));
+      const line = m ? m[1] : model.replace(/^iPad\s+/, '');
+      const num = m ? Number(m[2]) : 0;
+      if (!groups.has(line)) groups.set(line, { label: 'iPad ' + line, items: [] });
+      groups.get(line).items.push({ model, num });
+    }
+    return [...groups.values()].map((g) => ({ label: g.label, models: g.items.sort((a, b) => b.num - a.num).map((x) => x.model) }));
+  }
+  return null;
+}
+
 async function pagePrices(el) {
   const rows = await GET('/prices');
   // Drill-down by buttons, same as the register: brand, then model, then
@@ -1160,7 +1216,7 @@ async function pagePrices(el) {
   const tiles = (names, attr) => `<div class="tiles">${names.map((n) => `<button class="tile" ${attr}="${esc(n)}"><b>${esc(n)}</b></button>`).join('')}</div>`;
   // Model families inside a brand, from the first word of the model name
   // (iPhone 13, iPad Mini 4). One family means no subcategory level.
-  const subcats = () => [...new Set(rows.filter((p) => p.brand === brand).map((p) => p.model.split(' ')[0]))].sort((a, b) => a.localeCompare(b));
+  const subcats = () => priceFamilyOrder(brand, [...new Set(rows.filter((p) => p.brand === brand).map((p) => p.model.split(' ')[0]))]);
   const draw = () => {
     const q = $('#q').value.toLowerCase().trim();
     if (q) {
@@ -1173,7 +1229,11 @@ async function pagePrices(el) {
       $('#res').innerHTML = `<div class="row" style="margin-bottom:10px"><button class="btn sm" id="back">← All brands</button><b>${esc(brand)}</b></div>` + tiles(subcats(), 'data-sub');
     } else if (!model) {
       const models = [...new Set(rows.filter((p) => p.brand === brand && (!sub || p.model.startsWith(sub + ' ') || p.model === sub)).map((p) => p.model))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-      $('#res').innerHTML = `<div class="row" style="margin-bottom:10px"><button class="btn sm" id="back">← ${esc(sub || brand)}</button><b>${esc(brand)}${sub ? ' ' + esc(sub) : ''}</b></div>` + tiles(models, 'data-model');
+      const groups = priceModelGroups(brand, sub, models);
+      const listing = groups
+        ? groups.map((g) => `<div style="margin-bottom:12px"><div class="muted small" style="margin-bottom:6px"><b>${esc(g.label)}</b></div>${tiles(g.models, 'data-model')}</div>`).join('')
+        : tiles(models, 'data-model');
+      $('#res').innerHTML = `<div class="row" style="margin-bottom:10px"><button class="btn sm" id="back">← ${esc(sub || brand)}</button><b>${esc(brand)}${sub ? ' ' + esc(sub) : ''}</b></div>` + listing;
     } else {
       const list = rows.filter((p) => p.brand === brand && p.model === model);
       $('#res').innerHTML = `<div class="row" style="margin-bottom:10px"><button class="btn sm" id="back">← ${esc(sub || brand)} models</button><b>${esc(brand)} ${esc(model)}</b></div>` + serviceRows(list, false);
