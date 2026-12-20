@@ -617,6 +617,46 @@ async function pageNewTicket(el) {
   });
 }
 
+// Totals for a ticket's parts & labor lines, mirroring the server's
+// calcTotals() with no discount: the ticket's Total line shows the
+// tax-inclusive amount the customer will pay, exactly like the invoice
+// for the same lines (display only — invoicing is unchanged).
+function ticketTotals(items) {
+  const list = [
+    { name: (S.tax1_name || '').trim() || 'Tax', rate: Number(S.tax1_rate) || 0 },
+    { name: (S.tax2_name || '').trim() || 'Tax', rate: Number(S.tax2_rate) || 0 },
+  ].filter((t) => t.rate > 0);
+  const taxes = list.length ? list
+    : ((Number(S.tax_rate) || 0) > 0 ? [{ name: 'Tax', rate: Number(S.tax_rate) }] : []);
+  const r2 = (n) => Math.round(n * 100) / 100;
+  const taxesOn = (base) => taxes.map((t) => ({ ...t, amount: r2(base * (t.rate / 100)) })).filter((t) => t.amount > 0);
+  const gross = items.reduce((a, l) => a + l.qty * l.unit_price, 0);
+  if (!items.some((l) => l.tax_inclusive)) {
+    const taxBase = items.reduce((a, l) => a + (l.taxable ? l.qty * l.unit_price : 0), 0);
+    const txs = taxesOn(taxBase);
+    const tax = r2(txs.reduce((a, t) => a + t.amount, 0));
+    return { sub: r2(gross), taxes: txs, tax, total: r2(gross + tax) };
+  }
+  const rateSum = taxes.reduce((a, t) => a + t.rate / 100, 0);
+  let sub = 0; let taxableBase = 0; let exclusiveBase = 0; let netSum = 0;
+  for (const l of items) {
+    const net = l.qty * l.unit_price;
+    netSum += net;
+    if (l.taxable && l.tax_inclusive) {
+      const base = r2(net / (1 + rateSum));
+      sub += base; taxableBase += base;
+    } else {
+      sub += net;
+      if (l.taxable) { taxableBase += net; exclusiveBase += net; }
+    }
+  }
+  sub = r2(sub);
+  const txs = taxesOn(r2(taxableBase));
+  const tax = r2(txs.reduce((a, t) => a + t.amount, 0));
+  const exclTax = r2(taxes.reduce((a, t) => a + r2(exclusiveBase * (t.rate / 100)), 0));
+  return { sub, taxes: txs, tax, total: r2(netSum + exclTax) };
+}
+
 async function pageTicket(el, id) {
   const [t, users] = await Promise.all([GET('/tickets/' + id), GET('/users')]);
   const trackUrl = `${S.public_url ? S.public_url.replace(/\/$/, '') : location.origin}/track/${t.tracking_code}`;
@@ -634,7 +674,7 @@ async function pageTicket(el, id) {
     </div>
     <div class="card"><div class="row" style="justify-content:space-between"><h2>Parts & labor</h2><div class="row"><button class="btn sm" id="addpart">+ Part</button><button class="btn sm" id="addlabor">+ Labor</button></div></div>
       ${t.items.length ? `<table><tr><th>Description</th><th class="right">Qty</th><th class="right">Price</th><th>TTC</th><th></th></tr>${t.items.map((i) => `<tr><td>${esc(i.description)} <span class="pill">${esc(i.kind)}</span></td><td class="right">${i.qty}</td><td class="right">${t.invoice_id ? money(i.qty * i.unit_price) : `<input type="number" min="0" step="0.01" value="${i.unit_price}" data-p="${i.id}" style="width:96px;text-align:right" aria-label="Price">${i.qty > 1 ? ` <span class="muted small">× ${i.qty} = ${money(i.qty * i.unit_price)}</span>` : ''}`}</td><td>${t.invoice_id ? (i.tax_inclusive ? '<span class="muted small">TTC</span>' : '') : `<label title="Prix taxes incluses"><input type="checkbox" data-ttc="${i.id}" ${i.tax_inclusive ? 'checked' : ''}> TTC</label>`}</td><td class="right">${t.invoice_id ? '' : `<button class="btn sm danger" data-rm="${i.id}">✕</button>`}</td></tr>`).join('')}
-        <tr><td colspan="2"><b>Total</b></td><td class="right"><b>${money(t.items_total)}</b></td><td></td><td></td></tr></table>` : `<div class="muted">No parts or labor yet.</div>`}
+        ${(() => { const tt = ticketTotals(t.items); return `<tr><td colspan="2">Subtotal</td><td class="right">${money(tt.sub)}</td><td></td><td></td></tr>${tt.taxes.map((x) => `<tr><td colspan="2">${esc(x.name)} (${esc(x.rate)}%)</td><td class="right">${money(x.amount)}</td><td></td><td></td></tr>`).join('')}<tr><td colspan="2"><b>Total</b></td><td class="right"><b>${money(tt.total)}</b></td><td></td><td></td></tr>`; })()}</table>` : `<div class="muted">No parts or labor yet.</div>`}
       <div class="row" style="margin-top:10px;justify-content:space-between"><span class="muted">Estimate</span>${t.invoice_id ? `<b>${money(t.estimate)}</b>` : `<input type="number" min="0" step="0.01" value="${t.estimate}" id="est" style="width:110px;text-align:right" aria-label="Estimate">`}</div>
     </div>
     <div class="card"><h2>Notes</h2><form id="nf"><textarea name="body" placeholder="Add a note…" required></textarea>
