@@ -131,6 +131,7 @@ test('skipped order lines wait in Items to create, refresh instead of duplicatin
   });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.equal(r.body.item.supplier_sku, skuA);
+  assert.equal(r.body.item.sku, skuA); // the form sent no SKU: the order's SKU fills it
   assert.equal(r.body.item.stock, 5);
   assert.equal(r.body.received_qty, 5);
   assert.equal(r.body.order_ref, `MS-${order2}`);

@@ -1117,7 +1117,7 @@ async function itemsToCreate(reload) {
     const p = rows.find((x) => x.id === Number(b.dataset.create));
     if (!p) return;
     closeModal();
-    editItem({ name: p.name, kind: 'part', supplier: p.supplier, supplier_sku: p.sku, cost: p.cost ?? '' }, (r) => {
+    editItem({ name: p.name, kind: 'part', supplier: p.supplier, sku: p.sku, supplier_sku: p.sku, cost: p.cost ?? '' }, (r) => {
       toast(r.received_qty ? `Created ${r.item.name} — ${r.received_qty} received into stock (${r.order_ref})` : `Created ${r.item.name}`);
       if (reload) reload();
       location.hash = '#/inventory/' + r.item.id;

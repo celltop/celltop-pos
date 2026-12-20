@@ -566,6 +566,10 @@ function createItemFromPending(data, actor) {
   return tx(() => {
     const p = get('SELECT * FROM pending_items WHERE id = ?', pending_id);
     if (!p) throw notFound('Pending item');
+    // The order's SKU is the code on the product's box: when the creation
+    // form leaves the item's own SKU blank, it takes the pending row's
+    // SKU (which also stays as the supplier SKU).
+    if (!String(fields.sku || '').trim() && p.sku) fields.sku = String(p.sku).trim();
     const created = saveItem(fields, null, actor);
     let stockAfter = null;
     if (created.kind !== 'device' && created.kind !== 'service' && p.qty > 0) {
