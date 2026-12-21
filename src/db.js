@@ -206,6 +206,12 @@ const MIGRATIONS = [
     cost REAL, created_at TEXT DEFAULT CURRENT_TIMESTAMP, updated_at TEXT DEFAULT CURRENT_TIMESTAMP);
   CREATE UNIQUE INDEX idx_pending_items_supplier_sku ON pending_items(supplier, sku);
   `,
+  // The unit cost a supplier order line was received at, kept on the
+  // stock move itself so a received order can be rebuilt later (lines
+  // and total) from its moves. Moves recorded before this column
+  // existed — and receipts that carry no cost — keep NULL: no cost is
+  // ever invented for them.
+  `ALTER TABLE stock_moves ADD COLUMN cost REAL;`,
 ];
 
 function migrate() {

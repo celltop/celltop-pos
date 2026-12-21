@@ -804,7 +804,7 @@ async function pageCustomer(el, id) {
 
 // ------------------------------------------------------------------ inventory
 async function pageInventory(el) {
-  el.innerHTML = pageTop('Inventory', `${isRole('manager') ? '<button class="btn" id="imp">Import CSV</button><button class="btn" id="count">Stock count</button><button class="btn" id="tocreate">Items to create<span id="tocreate-n" class="tocreate-badge"></span></button><button class="btn" id="newdev">+ New device</button><button class="btn primary" id="new">+ New item</button>' : ''}`) + `
+  el.innerHTML = pageTop('Inventory', `${isRole('manager') ? '<button class="btn" id="imp">Import CSV</button><button class="btn" id="count">Stock count</button><button class="btn" id="tocreate">Items to create<span id="tocreate-n" class="tocreate-badge"></span></button><button class="btn" id="orders">Supplier orders</button><button class="btn" id="newdev">+ New device</button><button class="btn primary" id="new">+ New item</button>' : ''}`) + `
     <div class="card"><div class="row"><input class="grow" id="q" placeholder="Search name, SKU, barcode (scanners work here)…" autofocus>${sel('kind', [['', 'All types'], ['part', 'Parts'], ['product', 'Products'], ['device', 'Devices'], ['service', 'Services']], '')}${sel('category', [['', 'All categories']], '')}${sel('supplier', [['', 'All suppliers']], '')}<label class="check"><input type="checkbox" id="low"> Low stock only</label></div><div id="res" style="margin-top:10px"></div></div>`;
   // Categories and suppliers come from the items themselves (free-text
   // fields, like the till): the distinct non-empty values, sorted. The
@@ -868,6 +868,7 @@ async function pageInventory(el) {
     $('#imp').onclick = importItems(load);
     $('#count').onclick = stockCount;
     $('#tocreate').onclick = () => itemsToCreate(load);
+    $('#orders').onclick = () => supplierOrders();
     // The badge counts the products a supplier order named that are not
     // in the inventory yet; it refreshes with the page.
     GET('/items-to-create').then((rows) => { const b = $('#tocreate-n'); if (b && rows.length) b.textContent = rows.length; }).catch(() => {});
@@ -1103,6 +1104,31 @@ const importItems = (reload) => () => {
     const r = await POST('/items/import', { items }); closeModal(); toast(`Imported ${r.length} items`); reload();
   });
 };
+// Supplier orders: an import leaves no order document behind — the
+// order is its received stock moves (one per line, sharing the order
+// ref) plus any lines still waiting in "Items to create". This list
+// groups them back into orders, searchable by the supplier's order
+// number, and the same detail opens from the ref in a product's stock
+// history. Costs are the ones recorded when the stock was received;
+// older receipts never recorded one and show "—", never a guess.
+async function supplierOrders() {
+  const m = modal(`<h2>Supplier orders</h2><p class="small muted">Every supplier order received into stock, newest first. Search by the supplier's order number (for example 401717726) or by supplier.</p><input type="search" id="oq" placeholder="Search an order number…" style="width:100%;margin:6px 0 10px"><div id="olist"></div>`, { wide: true });
+  const draw = async () => {
+    const rows = await GET('/items/orders?q=' + encodeURIComponent($('#oq', m).value.trim()));
+    $('#olist', m).innerHTML = rows.length ? `<table><tr><th>Order</th><th>Supplier</th><th>Date</th><th class="right">Lines</th><th class="right">Total</th></tr>${rows.map((o) => `<tr><td><button class="ordlink mono" data-order="${esc(o.ref)}">${esc(o.ref)}</button></td><td>${esc(o.supplier)}</td><td>${o.date ? dt(o.date) : '—'}</td><td class="right">${esc(o.lines_received)} received${o.lines_pending ? ` · ${esc(o.lines_pending)} to create` : ''}</td><td class="right">${o.total_cost === null || o.total_cost === undefined ? '—' : money(o.total_cost)}</td></tr>`).join('')}</table>` : '<div class="empty">No supplier order found.</div>';
+    m.querySelectorAll('[data-order]').forEach((b) => (b.onclick = () => supplierOrderDetail(b.dataset.order)));
+  };
+  let t; $('#oq', m).oninput = () => { clearTimeout(t); t = setTimeout(draw, 200); };
+  draw();
+}
+async function supplierOrderDetail(ref) {
+  const o = await GET('/items/orders/detail?ref=' + encodeURIComponent(ref));
+  const lineTotal = (l) => (l.cost === null || l.cost === undefined ? '—' : money(l.cost * l.qty));
+  const m = modal(`<h2>Order <span class="mono">${esc(o.ref)}</span></h2><p class="small muted">${esc(o.supplier)}${o.date ? ' · received ' + dt(o.date) : ''}</p>
+  ${o.received.length ? `<table><tr><th>Product</th><th class="right">Qty</th><th class="right">Unit cost</th><th class="right">Line total</th></tr>${o.received.map((l) => `<tr><td><button class="ordlink" data-item="${l.item_id}">${esc(l.item_name)}</button><div class="small muted mono">${esc(l.item_supplier_sku || l.item_sku || '')}</div></td><td class="right">${esc(l.qty)}</td><td class="right">${l.cost === null || l.cost === undefined ? '—' : money(l.cost)}</td><td class="right">${lineTotal(l)}</td></tr>`).join('')}<tr><td colspan="3" class="right"><b>Total</b></td><td class="right"><b>${o.total_cost === null ? '—' : money(o.total_cost)}</b></td></tr></table>${o.cost_complete ? '' : '<p class="small muted">Some lines of this order were received before unit costs were recorded, so the total covers only the lines with a known cost.</p>'}` : ''}
+  ${o.pending.length ? `<h3 style="margin-top:14px">Waiting in Items to create</h3><table><tr><th>Product</th><th class="right">Qty</th><th class="right">Unit cost</th></tr>${o.pending.map((p) => `<tr><td>${esc(p.name)}<div class="small muted mono">${esc(p.sku)}</div></td><td class="right">${esc(p.qty)}</td><td class="right">${p.cost === null || p.cost === undefined ? '—' : money(p.cost)}</td></tr>`).join('')}</table>` : ''}`, { wide: true });
+  m.querySelectorAll('[data-item]').forEach((b) => (b.onclick = () => { closeModal(); location.hash = '#/inventory/' + b.dataset.item; }));
+}
 // "Items to create": the supplier order lines that matched no product.
 // They wait server-side (pending_items), so the list survives closing the
 // import screen; creating a product from the list pre-fills the usual
@@ -1167,7 +1193,7 @@ async function pageItem(el, id) {
   <div class="grid g4"><div class="card stat"><div class="n">${i.kind === 'service' ? '—' : i.stock}</div><div class="l">In stock${i.kind === 'device' || i.kind === 'service' ? '' : i.no_low_stock_alert ? ' (no low-stock alert)' : ` (alert at ${i.min_stock})`}</div></div>
     <div class="card stat"><div class="n">${money(i.price)}</div><div class="l">Price</div></div><div class="card stat"><div class="n">${money(i.cost)}</div><div class="l">Cost</div></div>
     <div class="card stat"><div class="n">${i.price ? Math.round(((i.price - i.cost) / i.price) * 100) : 0}%</div><div class="l">Margin</div></div></div>
-  <div class="grid g2" style="margin-top:14px"><div class="card"><h2>Stock history</h2>${i.moves.length ? `<table>${i.moves.map((m) => `<tr><td>${dt(m.created_at)}</td><td>${esc(m.reason)} <span class="muted mono">${esc(m.ref)}</span></td><td class="right"><b>${m.qty > 0 ? '+' : ''}${esc(m.qty)}</b></td></tr>`).join('')}</table>` : '<div class="muted">No movements.</div>'}</div>
+  <div class="grid g2" style="margin-top:14px"><div class="card"><h2>Stock history</h2>${i.moves.length ? `<table>${i.moves.map((m) => `<tr><td>${dt(m.created_at)}</td><td>${esc(m.reason)} ${m.ref ? (m.reason === 'Received' ? `<button class="ordlink mono" data-order="${esc(m.ref)}" title="Open this supplier order">${esc(m.ref)}</button>` : `<span class="muted mono">${esc(m.ref)}</span>`) : ''}</td><td class="right"><b>${m.qty > 0 ? '+' : ''}${esc(m.qty)}</b></td></tr>`).join('')}</table>` : '<div class="muted">No movements.</div>'}</div>
   <div class="card"><h2>Details</h2><table><tr><td class="muted">SKU</td><td class="mono">${esc(i.sku)}</td></tr><tr><td class="muted">Barcode</td><td class="mono">${esc(i.barcode)}</td></tr><tr><td class="muted">Category</td><td>${esc(i.category)}</td></tr><tr><td class="muted">Subcategory</td><td>${esc(i.subcategory)}</td></tr><tr><td class="muted">Model</td><td>${esc(i.model)}</td></tr>${i.kind === 'device' ? `<tr><td class="muted">Brand</td><td>${esc(i.brand || '')}</td></tr><tr><td class="muted">Battery</td><td>${i.battery_pct === null || i.battery_pct === undefined ? '—' : esc(i.battery_pct) + '%'}</td></tr><tr><td class="muted">Grade</td><td>${esc(i.grade || '—')}</td></tr><tr><td class="muted">Color</td><td>${esc(i.color || '—')}</td></tr><tr><td class="muted">Storage</td><td>${esc(i.storage || '—')}</td></tr>` : ''}<tr><td class="muted">Supplier</td><td>${esc(i.supplier)} <span class="mono">${esc(i.supplier_sku)}</span></td></tr><tr><td class="muted">Taxable</td><td>${i.taxable ? 'Yes' : 'No'}</td></tr></table>
     ${i.serials.length ? `<h3 style="margin-top:12px">Serials / IMEIs</h3>${i.serials.map((s) => `<span class="pill mono${s.status === 'sold' ? ' bad' : ''}">${esc(s.serial)}${s.status === 'sold' ? ' · sold' : ''}</span>`).join(' ')}` : ''}</div></div>`;
   if ($('#dlabel')) $('#dlabel').onclick = () => printHTML(i.kind === 'device' ? deviceLabel(i) : laptopLabel(i), 'devlabel-print');
@@ -1180,6 +1206,7 @@ async function pageItem(el, id) {
       if (menu.hidden) { menu.hidden = false; document.addEventListener('click', close); } else close();
     };
   }
+  el.querySelectorAll('[data-order]').forEach((b) => (b.onclick = () => supplierOrderDetail(b.dataset.order)));
   if (!$('#edit')) return;
   $('#edit').onclick = () => editItem(i, () => pageItem(el, id));
   $('#del').onclick = act(async () => { if (!confirm('Archive this item?')) return; await DEL('/items/' + id); location.hash = '#/inventory'; });

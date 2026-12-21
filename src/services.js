@@ -445,14 +445,18 @@ function deleteItem(id) {
   run('UPDATE items SET active = 0 WHERE id = ?', id);
   return { ok: true };
 }
-function adjustStock({ item_id, qty, reason = 'Adjustment', ref = '' }, actor) {
+function adjustStock({ item_id, qty, reason = 'Adjustment', ref = '', cost = null }, actor) {
   qty = num(qty, NaN);
   if (!Number.isFinite(qty) || qty === 0) throw new AppError('Quantity must be a non-zero number');
   const item = get('SELECT * FROM items WHERE id = ?', item_id);
   if (!item) throw notFound('Item');
   if (item.kind === 'service') return item;
+  // A receipt can carry the unit cost the line was bought at; it is
+  // stored on the move so the supplier order can be rebuilt later.
+  // Anything else (adjustments, counts, sales) leaves it NULL.
+  const moveCost = cost === null || cost === undefined ? null : (Number.isFinite(num(cost, NaN)) && num(cost) > 0 ? money(num(cost)) : null);
   run('UPDATE items SET stock = stock + ? WHERE id = ?', qty, item_id);
-  run('INSERT INTO stock_moves (item_id, qty, reason, ref, user_id) VALUES (?, ?, ?, ?, ?)', item_id, qty, reason, ref, actor?.id || null);
+  run('INSERT INTO stock_moves (item_id, qty, reason, ref, user_id, cost) VALUES (?, ?, ?, ?, ?, ?)', item_id, qty, reason, ref, actor?.id || null, moveCost);
   const after = get('SELECT * FROM items WHERE id = ?', item_id);
   // Stock back above the alert level ends the order cycle: the "on
   // order" flag clears itself, whichever path received the stock
@@ -573,7 +577,7 @@ function createItemFromPending(data, actor) {
     const created = saveItem(fields, null, actor);
     let stockAfter = null;
     if (created.kind !== 'device' && created.kind !== 'service' && p.qty > 0) {
-      stockAfter = adjustStock({ item_id: created.id, qty: p.qty, reason: 'Received', ref: p.ref }, actor).stock;
+      stockAfter = adjustStock({ item_id: created.id, qty: p.qty, reason: 'Received', ref: p.ref, cost: p.cost }, actor).stock;
     }
     run('DELETE FROM pending_items WHERE id = ?', p.id);
     // Re-read: the saved item predates the receipt, so its stock is stale.
@@ -619,11 +623,73 @@ function importSupplierOrder({ order_number = '', supplier = '', lines } = {}, a
         rememberPendingItem({ supplier: supplierLabel, ref, name, sku, qty, cost: lineCost(line) });
         continue;
       }
-      const after = adjustStock({ item_id: item.id, qty, reason: 'Received', ref }, actor);
+      const after = adjustStock({ item_id: item.id, qty, reason: 'Received', ref, cost: lineCost(line) }, actor);
       received.push({ item_id: item.id, name: item.name, sku, qty, stock_after: after.stock });
     }
     return { order_number: String(order_number || '').trim(), received, skipped };
   });
+}
+// Supplier orders, rebuilt from what an import leaves behind: every
+// received line is a 'Received' stock move sharing the order ref
+// (MS-<number> / MK-<number>), and every line that matched no product
+// waits in pending_items under the same ref. There is no separate
+// orders table — grouping those rows by ref IS the order, so an order
+// can be listed, searched by its number and opened long after the
+// import screen closed. Costs are the ones recorded at receipt time;
+// moves received before costs were kept (or without one) stay NULL
+// and are reported as unknown, never filled in after the fact.
+function supplierOfRef(ref) {
+  if (/^MS-/.test(ref) || ref === 'MobileSentrix order') return 'MobileSentrix';
+  if (/^MK-/.test(ref) || ref === 'MK Mobile invoice') return 'MK Mobile';
+  return '';
+}
+function listSupplierOrders({ q = '' } = {}) {
+  const needle = String(q || '').trim().toLowerCase();
+  const received = all(`SELECT ref, COUNT(*) AS lines_received, MAX(created_at) AS last_at,
+      SUM(qty * cost) AS total_cost, SUM(cost IS NULL) AS lines_without_cost
+    FROM stock_moves WHERE reason = 'Received' AND ref <> '' GROUP BY ref`);
+  const pending = all(`SELECT ref, COUNT(*) AS lines_pending, MAX(updated_at) AS last_at,
+      MAX(supplier) AS supplier_label, SUM(qty * cost) AS pending_cost
+    FROM pending_items WHERE ref <> '' GROUP BY ref`);
+  const byRef = new Map();
+  for (const r of received) {
+    byRef.set(r.ref, {
+      ref: r.ref, supplier: supplierOfRef(r.ref), date: r.last_at,
+      lines_received: r.lines_received, lines_pending: 0,
+      total_cost: r.total_cost, lines_without_cost: r.lines_without_cost, pending_cost: null,
+    });
+  }
+  for (const p of pending) {
+    const o = byRef.get(p.ref) || {
+      ref: p.ref, supplier: supplierOfRef(p.ref), date: p.last_at,
+      lines_received: 0, lines_pending: 0, total_cost: null, lines_without_cost: 0, pending_cost: null,
+    };
+    o.lines_pending = p.lines_pending;
+    o.pending_cost = p.pending_cost;
+    if (!o.supplier) o.supplier = p.supplier_label || '';
+    if (String(p.last_at) > String(o.date || '')) o.date = p.last_at;
+    byRef.set(p.ref, o);
+  }
+  let orders = [...byRef.values()].sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+  if (needle) orders = orders.filter((o) => o.ref.toLowerCase().includes(needle) || o.supplier.toLowerCase().includes(needle));
+  return orders.slice(0, 500);
+}
+function getSupplierOrder(ref) {
+  ref = String(ref || '').trim();
+  if (!ref) throw new AppError('Order reference is required');
+  const received = all(`SELECT m.id, m.item_id, m.qty, m.cost, m.created_at, i.name AS item_name, i.sku AS item_sku, i.supplier_sku AS item_supplier_sku
+    FROM stock_moves m JOIN items i ON i.id = m.item_id
+    WHERE m.reason = 'Received' AND m.ref = ? ORDER BY m.id`, ref);
+  const pending = all(`SELECT id, name, sku, qty, cost, supplier FROM pending_items WHERE ref = ? ORDER BY id`, ref);
+  if (!received.length && !pending.length) throw notFound('Supplier order');
+  const known = received.filter((l) => l.cost !== null && l.cost !== undefined);
+  return {
+    ref, supplier: supplierOfRef(ref) || (pending[0] && pending[0].supplier) || '',
+    date: received.length ? received.map((l) => l.created_at).sort().slice(-1)[0] : null,
+    received, pending,
+    total_cost: known.length ? money(known.reduce((s, l) => s + l.qty * l.cost, 0)) : null,
+    cost_complete: received.length > 0 && known.length === received.length,
+  };
 }
 function stockCount({ counts } = {}, actor) {
   if (!Array.isArray(counts)) throw new AppError('counts must be a list of { item_id, counted }');
@@ -1796,7 +1862,7 @@ function dashboard() {
 }
 
 module.exports = {
-  friendlyError, importItems, importSupplierOrder, listPendingItems, dismissPendingItem, createItemFromPending, cleanPendingName,
+  friendlyError, importItems, importSupplierOrder, listSupplierOrders, getSupplierOrder, listPendingItems, dismissPendingItem, createItemFromPending, cleanPendingName,
   AppError, getSettings, updateSettings, getTaxes, DEFAULT_SETTINGS, audit,
   searchCustomers, getCustomer, saveCustomer, addStoreCredit,
   searchItems, getItem, saveItem, deleteItem, adjustStock, setItemOnOrder, stockCount, addSerials,
