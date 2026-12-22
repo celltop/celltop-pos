@@ -1305,14 +1305,24 @@ async function pageReception(el) {
   const qtyCell = (l, idx) => (l.device
     ? '<input type="number" value="1" disabled style="width:90px">'
     : `<input type="number" min="1" step="1" value="${esc(l.qty)}" data-lq="${idx}" style="width:90px">`);
+  // Stock as it stands now → as it will stand once this reception is
+  // saved. The "before" is the item's current stock from the list
+  // this page loaded (nothing is received until Save); the "after"
+  // adds the line's quantity. Display only.
+  const stockCell = (l) => {
+    const it = items.find((x) => x.id === l.item_id);
+    if (!it) return '—';
+    const before = Number(it.stock) || 0;
+    return `${before} → ${before + (Number(l.qty) || 0)}`;
+  };
   const drawLines = () => {
     const wrap = $('#rlines', el);
     if (!draft.lines.length) { wrap.innerHTML = '<div class="empty">Nothing yet — scan or search a product to start the invoice.</div>'; return; }
     const total = draft.lines.reduce((s, l) => s + lineTotal(l), 0);
-    wrap.innerHTML = `<table><tr><th>Product</th><th class="right" style="width:110px">Qty</th><th class="right" style="width:140px">Unit cost</th><th class="right" style="width:130px">Line total</th><th style="width:44px"></th></tr>${draft.lines.map((l, idx) => `<tr><td>${esc(l.name)}<div class="small muted mono">${esc(l.supplier_sku || l.sku || '')}</div></td><td>${qtyCell(l, idx)}</td><td><input type="number" min="0" step="0.01" value="${esc(l.cost)}" data-lc="${idx}" style="width:120px"></td><td class="right" data-lt="${idx}">${money(lineTotal(l))}</td><td><button class="btn sm danger" data-lx="${idx}" aria-label="Remove">✕</button></td></tr>`).join('')}<tr><td colspan="3" class="right"><b>Total</b></td><td class="right"><b id="rtotal">${money(total)}</b></td><td></td></tr></table>`;
+    wrap.innerHTML = `<table><tr><th>Product</th><th class="right" style="width:110px">Qty</th><th class="right" style="width:110px">Stock</th><th class="right" style="width:140px">Unit cost</th><th class="right" style="width:130px">Line total</th><th style="width:44px"></th></tr>${draft.lines.map((l, idx) => `<tr><td>${esc(l.name)}<div class="small muted mono">${esc(l.supplier_sku || l.sku || '')}</div></td><td>${qtyCell(l, idx)}</td><td class="right" data-ls="${idx}">${esc(stockCell(l))}</td><td><input type="number" min="0" step="0.01" value="${esc(l.cost)}" data-lc="${idx}" style="width:120px"></td><td class="right" data-lt="${idx}">${money(lineTotal(l))}</td><td><button class="btn sm danger" data-lx="${idx}" aria-label="Remove">✕</button></td></tr>`).join('')}<tr><td colspan="4" class="right"><b>Total</b></td><td class="right"><b id="rtotal">${money(total)}</b></td><td></td></tr></table>`;
     // Keystrokes update the draft and the totals in place — a full
     // redraw per keystroke would lose the input's focus.
-    $$('[data-lq]', wrap).forEach((x) => (x.oninput = () => { const l = draft.lines[Number(x.dataset.lq)]; l.qty = x.value; $(`[data-lt="${x.dataset.lq}"]`, wrap).textContent = money(lineTotal(l)); $('#rtotal', wrap).textContent = money(draft.lines.reduce((s, y) => s + lineTotal(y), 0)); saveReceiveDraft(); }));
+    $$('[data-lq]', wrap).forEach((x) => (x.oninput = () => { const l = draft.lines[Number(x.dataset.lq)]; l.qty = x.value; $(`[data-lt="${x.dataset.lq}"]`, wrap).textContent = money(lineTotal(l)); const sc = $(`[data-ls="${x.dataset.lq}"]`, wrap); if (sc) sc.textContent = stockCell(l); $('#rtotal', wrap).textContent = money(draft.lines.reduce((s, y) => s + lineTotal(y), 0)); saveReceiveDraft(); }));
     $$('[data-lc]', wrap).forEach((x) => (x.oninput = () => { const l = draft.lines[Number(x.dataset.lc)]; l.cost = x.value; $(`[data-lt="${x.dataset.lc}"]`, wrap).textContent = money(lineTotal(l)); $('#rtotal', wrap).textContent = money(draft.lines.reduce((s, y) => s + lineTotal(y), 0)); saveReceiveDraft(); }));
     $$('[data-lx]', wrap).forEach((b) => (b.onclick = () => { draft.lines.splice(Number(b.dataset.lx), 1); saveReceiveDraft(); drawLines(); scan.focus(); }));
   };
