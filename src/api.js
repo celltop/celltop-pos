@@ -14,6 +14,22 @@ const add = (method, path, access, fn) => {
   routes.push({ method, re, keys, access, fn });
 };
 
+// Item cost is the owner's number: techs sell and repair, they never
+// see what a part cost (owner, 2026-12-21). Item payloads served to a
+// tech lose the field entirely — hiding it in the page alone would
+// still ship it in the JSON. Manager/admin keep it (API keys act as
+// manager, so they keep it too). This is serialization only, applied
+// to the response on its way out: the services keep reading the real
+// cost, so ticket lines and invoice lines still freeze the correct
+// unit_cost server-side when a tech attaches a part to a repair.
+const stripCost = (row) => { if (row) delete row.cost; return row; };
+const itemsForRole = (c, rows) => { if (c.user.role === 'tech') rows.forEach(stripCost); return rows; };
+const itemForRole = (c, item) => {
+  if (c.user.role === 'tech' && item) { stripCost(item); (item.moves || []).forEach(stripCost); }
+  return item;
+};
+const dashboardForRole = (c, d) => { if (c.user.role === 'tech') (d.low_stock || []).forEach(stripCost); return d; };
+
 // ---- public (no login)
 add('GET', '/status', 'public', () => ({ setup_required: A.needsSetup(), setup_code_required: A.needsSetup() && !!process.env.SETUP_CODE, store_name: S.getSettings().store_name }));
 add('POST', '/setup', 'public', (c) => {
@@ -39,7 +55,7 @@ add('GET', '/track/:code', 'public', (c) => S.publicTicket(c.params.code));
 // ---- signed in
 add('GET', '/me', 'tech', (c) => ({ ...c.user, ...(c.user.id ? S.clockStatus(c.user) : {}) }));
 add('POST', '/clock/:action', 'tech', (c) => S.clock(c.user, c.params.action));
-add('GET', '/dashboard', 'tech', () => S.dashboard());
+add('GET', '/dashboard', 'tech', (c) => dashboardForRole(c, S.dashboard()));
 
 add('GET', '/settings', 'tech', (c) => { const s = S.getSettings(); if (c.user.role !== 'admin') delete s.webhooks; return s; });
 add('PUT', '/settings', 'admin', (c) => S.updateSettings(c.body));
@@ -78,7 +94,7 @@ add('POST', '/tickets/:id/time', 'tech', (c) => S.addManualTime({ ...c.body, tic
 
 add('GET', '/custom-models', 'tech', (c) => S.listCustomModels());
 add('POST', '/custom-models', 'manager', (c) => S.saveCustomModel(c.body));
-add('GET', '/items', 'tech', (c) => S.searchItems({ ...c.query, low: c.query.low === '1' }));
+add('GET', '/items', 'tech', (c) => itemsForRole(c, S.searchItems({ ...c.query, low: c.query.low === '1' })));
 add('POST', '/items', 'manager', (c) => S.saveItem(c.body, null, c.user));
 add('POST', '/items/import', 'manager', (c) => S.importItems(c.body.items, c.user));
 add('POST', '/items/import-order', 'manager', (c) => S.importSupplierOrder(c.body, c.user));
@@ -87,7 +103,7 @@ add('GET', '/items/orders/detail', 'tech', (c) => S.getSupplierOrder(c.query.ref
 add('GET', '/items-to-create', 'tech', (c) => S.listPendingItems());
 add('POST', '/items-to-create/:id/create', 'manager', (c) => S.createItemFromPending({ ...c.body, pending_id: c.id }, c.user));
 add('DELETE', '/items-to-create/:id', 'manager', (c) => S.dismissPendingItem(c.id));
-add('GET', '/items/:id', 'tech', (c) => S.getItem(c.id));
+add('GET', '/items/:id', 'tech', (c) => itemForRole(c, S.getItem(c.id)));
 add('PUT', '/items/:id', 'manager', (c) => S.saveItem(c.body, c.id, c.user));
 add('DELETE', '/items/:id', 'manager', (c) => S.deleteItem(c.id));
 add('POST', '/items/:id/adjust', 'manager', (c) => S.adjustStock({ ...c.body, item_id: c.id }, c.user));
