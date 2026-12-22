@@ -1271,7 +1271,7 @@ async function pageReception(el) {
     </div>
     <div class="row" style="margin-top:10px"><button class="btn sm" id="rmode-scan" type="button">Scan / search</button><button class="btn sm" id="rmode-browse" type="button">Browse</button></div>
     <div id="rscanbox">
-    <div class="field" style="margin-top:10px"><label>Scan or search a product</label><input id="rscan" placeholder="Scan a barcode, or type a SKU, a supplier SKU or a name — then Enter" autofocus></div>
+    <div class="field" style="margin-top:10px"><label>Scan or search a product</label><div class="row"><input class="grow" id="rscan" placeholder="Scan a barcode, or type a SKU, a supplier SKU or a name — then Enter" autofocus><button class="btn primary" id="rsearch" type="button">Search</button></div></div>
     <div id="rres"></div>
     </div>
     <div id="rbrowse" hidden>
@@ -1337,11 +1337,20 @@ async function pageReception(el) {
   // it again raises its quantity). Anything else falls back to the
   // word-by-word name search and offers the matches to pick from —
   // and no match at all offers to create the product.
-  scan.onkeydown = async (e) => {
-    if (e.key !== 'Enter') return;
-    e.preventDefault();
+  // The lookup runs from three triggers, because a phone's on-screen
+  // keyboard does not reliably deliver an Enter keydown: the Enter
+  // key (scanners, desktop keyboards), the Search button beside the
+  // field, and the field's change event — what iOS fires when the
+  // keyboard is dismissed. `lastLookup` keeps the change trigger
+  // from re-running a value the lookup already processed (after
+  // Enter in the no-match branch the field keeps its text, so the
+  // same "No product matches" would just be drawn again); typing a
+  // different value re-arms it.
+  let lastLookup = null;
+  const runScan = async () => {
     const code = scan.value.trim();
     if (!code) return;
+    lastLookup = code;
     const low = code.toLowerCase();
     const eq = (v) => String(v || '').trim() !== '' && String(v).trim().toLowerCase() === low;
     const hit = items.find((i) => eq(i.barcode)) || items.find((i) => eq(i.sku)) || items.find((i) => eq(i.supplier_sku));
@@ -1355,6 +1364,10 @@ async function pageReception(el) {
       $('#rcreate', res).onclick = () => openCreate(code);
     }
   };
+  scan.onkeydown = (e) => { if (e.key !== 'Enter') return; e.preventDefault(); runScan(); };
+  $('#rsearch', el).onclick = () => runScan();
+  scan.oninput = () => { if (scan.value.trim() !== lastLookup) lastLookup = null; };
+  scan.onchange = () => { const code = scan.value.trim(); if (code && code !== lastLookup) runScan(); };
   // Browse mode: many products carry no barcode or SKU at all (Wplus
   // cases…), so beside the scanner there is the till's own picker —
   // same shared helpers, same rules: categories → brands →

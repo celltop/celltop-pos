@@ -154,3 +154,26 @@ test('the Reception page is a routed page named Reception, and its Browse mode l
   const section = js.slice(js.indexOf('RECEIVE_DRAFT_KEY'), js.indexOf('async function supplierOrderDetail', start));
   assert.ok(section.includes('localStorage'), 'the draft persists in localStorage');
 });
+
+test('the Reception scan lookup also runs from a Search button and the change event, not only Enter', () => {
+  // Regression (2026-12-22): on Malek's iPhone, typing a nonexistent
+  // code in the scan field did nothing — the lookup was bound only
+  // to a keydown Enter, which an on-screen keyboard does not
+  // reliably deliver. The lookup is now one named function called by
+  // three triggers; these source assertions fail without the fix.
+  const js = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
+  const start = js.indexOf('async function pageReception');
+  assert.notEqual(start, -1, 'pageReception exists');
+  const page = js.slice(start, js.indexOf('async function supplierOrderDetail', start));
+  assert.ok(page.includes('id="rsearch"'), 'a button sits beside the scan field');
+  assert.ok(page.includes('id="rsearch" type="button">Search</button>'), 'the button is labelled Search');
+  assert.ok(page.includes('const runScan = async () =>'), 'the lookup is one named function');
+  assert.ok(page.includes("if (e.key !== 'Enter') return; e.preventDefault(); runScan();"), 'the Enter keydown calls runScan');
+  assert.ok(page.includes("$('#rsearch', el).onclick = () => runScan();"), 'the Search button calls runScan');
+  assert.ok(page.includes('code !== lastLookup) runScan();'), 'the change event calls runScan for a value not yet processed');
+  assert.ok(page.includes('scan.onchange'), 'the change trigger is wired');
+  // The double-processing guard: runScan records the value it
+  // processed, and typing a different value re-arms the trigger.
+  assert.ok(page.includes('lastLookup = code;'), 'runScan records the processed value');
+  assert.ok(page.includes('scan.oninput') && page.includes('lastLookup = null'), 'editing the field re-arms the change guard');
+});
