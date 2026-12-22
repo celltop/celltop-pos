@@ -1848,6 +1848,120 @@ function byTechnician(f, t, s) {
     .map((x) => ({ ...x, commission_basis: basis, commission: money((Math.max(0, x[basis]) * (x.commission_rate || 0)) / 100) }));
 }
 
+// Local HH:MM of a stored UTC timestamp, for the dashboard's today list.
+function localTimeOfTs(ts) {
+  const t = parseTs(ts);
+  return new Date(t + tzOffsetMinutes(getSettings().timezone, new Date(t)) * 60000).toISOString().slice(11, 16);
+}
+
+// One dashboard row per invoice line: the line's amount before tax and
+// its total with tax. The invoice's own stored tax is prorated across
+// its taxable lines, by each line's share of the taxable base after the
+// discount is spread the way calcTotals spreads it (proportionally to
+// the line amounts), so an invoice's rows add back up to its total. A
+// tax-inclusive line already carries its tax inside its price: its
+// with-tax total is the price less its discount share, and its
+// before-tax amount is that total minus its share of the tax.
+// Non-taxable lines carry no tax. No cost figures: this feeds the
+// dashboard card every viewer sees, techs included.
+function invoiceLineEntries(inv, lines) {
+  let breakdown = [];
+  try { breakdown = JSON.parse(inv.taxes || '[]'); } catch { breakdown = []; }
+  const rateSum = breakdown.reduce((a, t) => a + (Number(t.rate) || 0) / 100, 0);
+  const gross = lines.map((l) => l.qty * l.unit_price);
+  const G = gross.reduce((a, g) => a + g, 0);
+  const net = lines.map((l, i) => {
+    const afterDisc = gross[i] - (G > 0 ? (inv.discount || 0) * (gross[i] / G) : 0);
+    return l.tax_inclusive && rateSum > 0 ? afterDisc / (1 + rateSum) : afterDisc;
+  });
+  const base = lines.map((l, i) => (l.taxable ? net[i] : 0));
+  const exclBase = lines.reduce((a, l, i) => a + (l.tax_inclusive ? 0 : base[i]), 0);
+  const inclBase = lines.reduce((a, l, i) => a + (l.tax_inclusive ? base[i] : 0), 0);
+  const totBase = exclBase + inclBase;
+  const exclTax = totBase > 0 ? (inv.tax || 0) * (exclBase / totBase) : 0;
+  const inclTax = (inv.tax || 0) - exclTax;
+  const share = (pool, groupBase, i, inclusive) => {
+    if (!lines[i].taxable || groupBase <= 0 || !!lines[i].tax_inclusive !== inclusive) return 0;
+    return pool * (base[i] / groupBase);
+  };
+  const rows = lines.map((l, i) => {
+    let amount; let total;
+    if (l.tax_inclusive) {
+      total = gross[i] - (G > 0 ? (inv.discount || 0) * (gross[i] / G) : 0);
+      amount = total - share(inclTax, inclBase, i, true);
+    } else {
+      amount = net[i];
+      total = amount + share(exclTax, exclBase, i, false);
+    }
+    return { amount: money(amount), total: money(total), weight: Math.abs(total) };
+  });
+  // Rounding fix: the with-tax rows must add back up to the invoice
+  // total; the residual cent(s) land on the biggest row, on both of its
+  // figures so the row's own tax share stays intact.
+  const diff = money(inv.total - rows.reduce((a, r) => a + r.total, 0));
+  if (diff !== 0 && rows.length) {
+    let big = 0;
+    rows.forEach((r, i) => { if (r.weight > rows[big].weight) big = i; });
+    rows[big].amount = money(rows[big].amount + diff);
+    rows[big].total = money(rows[big].total + diff);
+  }
+  return lines.map((l, i) => ({
+    type: 'line', at: inv.created_at, time: localTimeOfTs(inv.created_at),
+    description: l.description, qty: l.qty, amount: rows[i].amount, total: rows[i].total,
+  }));
+}
+
+// The day's money for the dashboard's main card: the same figures the
+// Reports show (payments by method over the received union, tax
+// collected from the day's invoices split by tax name), plus the detail
+// of what was sold — every line of the day's non-void invoices and the
+// day's deposits not yet applied, in time order. Deliberately no cost
+// of goods, no outstanding balances and no profit: the Daily keeps
+// those, admin only.
+function todayMoneyDetail(today) {
+  const day = localDay;
+  const payments_by_method = all(`SELECT method, ROUND(SUM(amount),2) AS amount FROM (${RECEIVED_SQL})
+    WHERE ${day('created_at')} = ? GROUP BY method`, today)
+    .map((r) => ({ method: r.method, amount: money(r.amount) }));
+  const invs = all(`SELECT id, discount, tax, taxes, total, created_at FROM invoices
+    WHERE status <> 'void' AND ${day('created_at')} = ? ORDER BY created_at, id`, today);
+  const taxByName = new Map();
+  for (const row of invs) {
+    let list = [];
+    try { list = JSON.parse(row.taxes || '[]'); } catch { list = []; }
+    if (!list.length && row.tax > 0) list = [{ name: 'Tax', amount: row.tax }];
+    for (const t of list) taxByName.set(t.name, money((taxByName.get(t.name) || 0) + (t.amount || 0)));
+  }
+  const lines = all(`SELECT l.invoice_id, l.description, l.qty, l.unit_price, l.taxable, l.tax_inclusive
+    FROM invoice_lines l JOIN invoices i ON i.id = l.invoice_id
+    WHERE i.status <> 'void' AND ${day('i.created_at')} = ? ORDER BY i.created_at, i.id, l.id`, today);
+  const byInvoice = new Map();
+  for (const l of lines) {
+    if (!byInvoice.has(l.invoice_id)) byInvoice.set(l.invoice_id, []);
+    byInvoice.get(l.invoice_id).push(l);
+  }
+  const entries = [];
+  for (const inv of invs) entries.push(...invoiceLineEntries(inv, byInvoice.get(inv.id) || []));
+  const deposits = all(`SELECT d.amount, d.created_at, t.number AS ticket_number FROM ticket_deposits d
+    JOIN tickets t ON t.id = d.ticket_id
+    WHERE d.invoice_id IS NULL AND ${day('d.created_at')} = ? ORDER BY d.created_at, d.id`, today);
+  for (const d of deposits) {
+    entries.push({
+      type: 'deposit', at: d.created_at, time: localTimeOfTs(d.created_at), description: 'Deposit',
+      ticket_number: d.ticket_number, qty: 1, amount: money(d.amount), total: money(d.amount),
+    });
+  }
+  return {
+    today_payments: payments_by_method,
+    today_taxes: [...taxByName.entries()].map(([name, amount]) => ({ name, amount })).sort((a, b) => b.amount - a.amount),
+    today_tax_total: money(invs.reduce((a, r) => a + (r.tax || 0), 0)),
+    today_entries: entries
+      .map((e, i) => ({ e, i }))
+      .sort((a, b) => (a.e.at < b.e.at ? -1 : a.e.at > b.e.at ? 1 : a.i - b.i))
+      .map(({ e }) => { const { at, ...rest } = e; return rest; }),
+  };
+}
+
 function dashboard() {
   const s = getSettings();
   const today = localToday();
@@ -1859,6 +1973,7 @@ function dashboard() {
     ready_for_pickup: open.filter((t) => t.status === 'Ready for pickup').length,
     today_revenue: money(get(`SELECT COALESCE(SUM(total),0) AS v FROM invoices WHERE status <> 'void' AND ${localDay('created_at')} = ?`, today).v),
     today_received: receivedBetween(today, today),
+    ...todayMoneyDetail(today),
     today_appointments: listAppointments({ from: today, to: today }),
     low_stock: searchItems({ low: true, limit: 50 }),
     by_status: s.ticket_statuses.map((st) => ({ status: st, n: open.filter((t) => t.status === st).length })).filter((x) => x.n),

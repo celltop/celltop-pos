@@ -182,6 +182,9 @@ const PAY_METHODS_FULL = [...PAY_METHODS.slice(0, 4), ['store_credit', 'Store cr
 // before Debit/Credit replaced it at the till — it still renders as Card.
 const PAY_LABELS = { cash: 'Cash', debit: 'Debit', credit: 'Credit', card: 'Card', transfer: 'Bank transfer', store_credit: 'Store credit', other: 'Other' };
 const payLabel = (m) => PAY_LABELS[m] || (m ? m[0].toUpperCase() + m.slice(1) : '');
+// Display order for a day's payments by method (the Daily's order):
+// Cash, Credit, Debit first, anything else after.
+const payOrder = (m) => { const i = ['cash', 'credit', 'debit'].indexOf(m); return i < 0 ? 99 : i; };
 // Split payment at the till: the Cash + Debit + Credit amounts must add up
 // to the sale total (within half a cent) or Confirm stays disabled.
 const splitRemaining = (total, cash, debit, credit) => (Number(total) || 0) - (Number(cash) || 0) - (Number(debit) || 0) - (Number(credit) || 0);
@@ -448,7 +451,21 @@ async function pageDashboard(el) {
     <div class="card stat"><div class="n">${money(x.today_received)}</div><div class="l">Received today</div></div>
   </div>
   <div class="split" style="margin-top:14px">
-    <div class="card"><h2>Open repairs</h2>${ticketTable(x.recent)}<div style="margin-top:8px"><a href="#/tickets">All tickets →</a></div></div>
+    <div class="grid">
+      <div class="card"><h2>Today</h2>
+        <div class="small muted" style="margin-bottom:4px">Payments by method</div>
+        ${x.today_payments.length ? [...x.today_payments].sort((a, b) => payOrder(a.method) - payOrder(b.method)).map((p) => `<div class="row" style="justify-content:space-between"><span>${esc(payLabel(p.method))}</span><b>${money(p.amount)}</b></div>`).join('') : '<div class="muted">No money in yet today.</div>'}
+        <div class="small muted" style="margin:12px 0 4px">Detail</div>
+        ${x.today_entries.length ? x.today_entries.map((e) => e.type === 'deposit'
+          ? `<div class="row" style="justify-content:space-between"><span><span class="small muted">${esc(e.time)}</span> Deposit${e.ticket_number ? ` — ${esc(e.ticket_number)}` : ''}</span><b>${money(e.total)}</b></div>`
+          : `<div class="row" style="justify-content:space-between"><span><span class="small muted">${esc(e.time)}</span> ${esc(e.description)}${e.qty > 1 ? ` <span class="muted">× ${esc(String(e.qty))}</span>` : ''}</span><span>${e.total !== e.amount ? `<span class="muted">${money(e.amount)} + tax</span> ` : ''}<b>${money(e.total)}</b></span></div>`).join('') : '<div class="muted">Nothing sold yet today.</div>'}
+        <div class="hr"></div>
+        <div class="row" style="justify-content:space-between"><span>Money received</span><b>${money(x.today_received)}</b></div>
+        <div class="row" style="justify-content:space-between"><span>Tax collected</span><b>${money(x.today_tax_total)}</b></div>
+        ${x.today_taxes.map((t) => `<div class="row small muted" style="justify-content:space-between"><span>${esc(t.name)}</span><span>${money(t.amount)}</span></div>`).join('')}
+      </div>
+      <div class="card"><h2>Open repairs</h2>${ticketTable(x.recent)}<div style="margin-top:8px"><a href="#/tickets">All tickets →</a></div></div>
+    </div>
     <div class="grid">
       <div class="card"><h2>Today's appointments</h2>${x.today_appointments.length ? x.today_appointments.map((a) => `<div class="note"><b>${esc(a.starts_at.slice(11, 16))}</b> ${esc(a.title)}<div class="small muted">${esc(a.customer_name || '')} ${esc(a.customer_phone || '')}</div></div>`).join('') : '<div class="muted">None booked.</div>'}</div>
       <div class="card ${x.low_stock.length && S.p4c_enabled && isRole('manager') ? 'p4c' : ''}"><h2>Low stock (${x.low_stock.length})</h2>
