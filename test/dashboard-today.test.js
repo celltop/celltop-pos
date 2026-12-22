@@ -139,10 +139,18 @@ test("dashboard Today card: payments by method, sold lines with tax, deposits, t
   for (const p of d1.today_payments) assert.deepEqual(Object.keys(p).sort(), ['amount', 'method'], 'payment rows are method + amount only');
 });
 
-test('dashboard page renders the Today card above Open repairs', async () => {
+test('dashboard page: Today card is the detail table only; payments by method moved to the right column', async () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
-  const dash = src.slice(src.indexOf('async function pageDashboard'));
-  assert.ok(dash.includes('Payments by method'), 'Today card shows payments by method');
+  const dash = src.slice(src.indexOf('async function pageDashboard'), src.indexOf('function ticketTable'));
   assert.ok(dash.includes('today_entries'), 'Today card renders the detail entries');
-  assert.ok(dash.indexOf('Payments by method') < dash.indexOf('Open repairs'), 'Today card sits above Open repairs');
+  assert.ok(dash.includes('today-detail'), 'the detail renders as a table');
+  assert.ok(dash.indexOf('<h2>Today</h2>') < dash.indexOf('Open repairs'), 'Today card sits above Open repairs');
+  // Payments by method left the main block (owner, 2026-12-21): it is the
+  // first card of the right column, above the appointments.
+  assert.ok(dash.indexOf('Payments by method') > dash.indexOf('Open repairs'), 'payments card is out of the main column');
+  assert.ok(dash.indexOf('Payments by method') < dash.indexOf("Today's appointments"), 'payments card sits above the appointments');
+  // The totals lines left the card too: the Received today tile carries
+  // the total and the tax detail stays on the Daily.
+  assert.ok(!dash.includes('Money received'), 'no money-received line in the dashboard cards');
+  assert.ok(!dash.includes('Tax collected'), 'no tax-collected line in the dashboard cards');
 });

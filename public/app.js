@@ -453,20 +453,16 @@ async function pageDashboard(el) {
   <div class="split" style="margin-top:14px">
     <div class="grid">
       <div class="card"><h2>Today</h2>
-        <div class="small muted" style="margin-bottom:4px">Payments by method</div>
-        ${x.today_payments.length ? [...x.today_payments].sort((a, b) => payOrder(a.method) - payOrder(b.method)).map((p) => `<div class="row" style="justify-content:space-between"><span>${esc(payLabel(p.method))}</span><b>${money(p.amount)}</b></div>`).join('') : '<div class="muted">No money in yet today.</div>'}
-        <div class="small muted" style="margin:12px 0 4px">Detail</div>
-        ${x.today_entries.length ? x.today_entries.map((e) => e.type === 'deposit'
-          ? `<div class="row" style="justify-content:space-between"><span><span class="small muted">${esc(e.time)}</span> Deposit${e.ticket_number ? ` — ${esc(e.ticket_number)}` : ''}</span><b>${money(e.total)}</b></div>`
-          : `<div class="row" style="justify-content:space-between"><span><span class="small muted">${esc(e.time)}</span> ${esc(e.description)}${e.qty > 1 ? ` <span class="muted">× ${esc(String(e.qty))}</span>` : ''}</span><span>${e.total !== e.amount ? `<span class="muted">${money(e.amount)} + tax</span> ` : ''}<b>${money(e.total)}</b></span></div>`).join('') : '<div class="muted">Nothing sold yet today.</div>'}
-        <div class="hr"></div>
-        <div class="row" style="justify-content:space-between"><span>Money received</span><b>${money(x.today_received)}</b></div>
-        <div class="row" style="justify-content:space-between"><span>Tax collected</span><b>${money(x.today_tax_total)}</b></div>
-        ${x.today_taxes.map((t) => `<div class="row small muted" style="justify-content:space-between"><span>${esc(t.name)}</span><span>${money(t.amount)}</span></div>`).join('')}
+        ${x.today_entries.length ? `<div class="table-wrap"><table class="today-detail"><tr><th>Time</th><th>Description</th><th class="right">Amount</th><th class="right">Total</th></tr>${x.today_entries.map((e) => e.type === 'deposit'
+          ? `<tr><td>${esc(e.time)}</td><td>Deposit${e.ticket_number ? ` — ${esc(e.ticket_number)}` : ''}</td><td class="right">—</td><td class="right">${money(e.total)}</td></tr>`
+          : `<tr><td>${esc(e.time)}</td><td>${esc(e.description)}${e.qty > 1 ? ` <span class="muted">× ${esc(String(e.qty))}</span>` : ''}</td><td class="right">${money(e.amount)}</td><td class="right">${money(e.total)}</td></tr>`).join('')}</table></div>` : '<div class="muted">Nothing sold yet today.</div>'}
       </div>
       <div class="card"><h2>Open repairs</h2>${ticketTable(x.recent)}<div style="margin-top:8px"><a href="#/tickets">All tickets →</a></div></div>
     </div>
     <div class="grid">
+      <div class="card"><h2>Payments by method</h2>
+        ${x.today_payments.length ? [...x.today_payments].sort((a, b) => payOrder(a.method) - payOrder(b.method)).map((p) => `<div class="row" style="justify-content:space-between"><span>${esc(payLabel(p.method))}</span><b>${money(p.amount)}</b></div>`).join('') : '<div class="muted">No money in yet today.</div>'}
+      </div>
       <div class="card"><h2>Today's appointments</h2>${x.today_appointments.length ? x.today_appointments.map((a) => `<div class="note"><b>${esc(a.starts_at.slice(11, 16))}</b> ${esc(a.title)}<div class="small muted">${esc(a.customer_name || '')} ${esc(a.customer_phone || '')}</div></div>`).join('') : '<div class="muted">None booked.</div>'}</div>
       <div class="card ${x.low_stock.length && S.p4c_enabled && isRole('manager') ? 'p4c' : ''}"><h2>Low stock (${x.low_stock.length})</h2>
         ${x.low_stock.slice(0, 6).map((i) => `<div class="row" style="justify-content:space-between"><span>${esc(i.name)}</span><span class="pill bad">${i.stock} left</span></div>`).join('') || '<div class="muted">All good.</div>'}

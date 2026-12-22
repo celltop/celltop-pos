@@ -102,6 +102,10 @@ tr.sel td { background: var(--brand-soft); font-weight: 600; }
 tr.group td { font-weight: 700; background: var(--bg); }
 tr.overdue td:first-child { box-shadow: inset 3px 0 var(--danger); }
 .table-wrap { overflow-x: auto; }
+/* Dashboard Today detail: zebra rows so a description stays tied to its
+   amounts across the card (owner, 2026-12-21). The header row is child 1,
+   so the even children are every second data row. */
+.today-detail tr:nth-child(even) td { background: var(--bg); }
 /* Daily month sheet: 31 rows and 18 columns, so the table scrolls inside its
    own box (both ways) with the header row pinned at the top and the month
    total pinned at the bottom — scrolling the page would lose the column
