@@ -118,7 +118,7 @@ test('flagged item never alerts, unflagged still does, flag persists', async () 
 // Cloudflare instance is shared and already migrated): build a current
 // database, rewind it to just before the no-low-stock-alert migration
 // (and the migrations appended after it: on-order, pending_items,
-// stock_moves cost) with a min_stock = -1
+// stock_moves cost, custom_models) with a min_stock = -1
 // workaround row in place, migrate again, and check the row converted
 // to the flag with its level reset to the editor default.
 test('migration converts the min_stock = -1 workaround to the flag', { skip: !!process.env.TEST_URL }, () => {
@@ -132,8 +132,9 @@ test('migration converts the min_stock = -1 workaround to the flag', { skip: !!p
     run('ALTER TABLE items DROP COLUMN on_order');
     run('DROP TABLE IF EXISTS pending_items');
     run('ALTER TABLE stock_moves DROP COLUMN cost');
+    run('DROP TABLE IF EXISTS custom_models');
     run("INSERT INTO items (name, kind, stock, min_stock) VALUES ('Workaround', 'product', 0, -1), ('Normal', 'product', 0, 4)");
-    run('DELETE FROM _migrations WHERE id IN (SELECT id FROM _migrations ORDER BY id DESC LIMIT 4)');
+    run('DELETE FROM _migrations WHERE id IN (SELECT id FROM _migrations ORDER BY id DESC LIMIT 5)');
     migrate();
     console.log(JSON.stringify(all('SELECT name, min_stock, no_low_stock_alert FROM items ORDER BY name')));
   `;

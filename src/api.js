@@ -76,6 +76,8 @@ add('DELETE', '/tickets/:id/deposits/:dep', 'manager', (c) => S.removeDeposit({ 
 add('POST', '/tickets/:id/timer/:action', 'tech', (c) => S.ticketTimer({ ticket_id: c.id, action: c.params.action }, c.user));
 add('POST', '/tickets/:id/time', 'tech', (c) => S.addManualTime({ ...c.body, ticket_id: c.id }, c.user));
 
+add('GET', '/custom-models', 'tech', (c) => S.listCustomModels());
+add('POST', '/custom-models', 'manager', (c) => S.saveCustomModel(c.body));
 add('GET', '/items', 'tech', (c) => S.searchItems({ ...c.query, low: c.query.low === '1' }));
 add('POST', '/items', 'manager', (c) => S.saveItem(c.body, null, c.user));
 add('POST', '/items/import', 'manager', (c) => S.importItems(c.body.items, c.user));

@@ -3,12 +3,14 @@
 // → model. Cases → Apple → iPhone 12, iPhone 15, and the same for any
 // other category (Tempered Glass → Apple → iPhone 15). The POS gains a
 // third row of model buttons under the subcategory row, derived from
-// the items themselves — unchanged. The item form's model chips, on the
+// the items themselves — unchanged. The item form's models, on the
 // other hand, no longer come from the items' accumulated free text
 // (reworked 2026-12-15): they are the canonical catalog models for the
-// chosen brand, in the form the category files them in — full names for
-// Phones / Parts, short forms for Cases / Tempered Glass — with no
-// free-text way to add a model. These tests pull the pure helpers out
+// chosen brand plus the shop's own custom models (2026-12-21), in the
+// form the category files them in — full names for Phones / Parts,
+// short forms for Cases / Tempered Glass. The form adds a model from
+// a dropdown; a model the catalog does not know is saved on the
+// server as a custom model. These tests pull the pure helpers out
 // of pagePOS and editItem in public/app.js and run them directly (same
 // approach as the POS subcategory tests), plus static checks that the
 // rows and fields are wired up, plus an HTTP check that the field
@@ -139,6 +141,35 @@ test('itemModels: short forms for the merged Case/Temper category', () => {
   assert.ok(itemModels('Case/Temper', 'Google').includes('9 Pro XL'));
 });
 
+test('itemModels: the shop\u2019s custom models merge into the catalog for their brand', () => {
+  const custom = [
+    { brand: 'Apple', name: 'iPhone 18 Pro Max' },
+    { brand: 'apple', name: 'iPhone 18' },
+    { brand: 'Samsung', name: 'Galaxy S27' },
+  ];
+  // Custom names are catalog-style full names and file the same way:
+  // full for Phones, short form for Case/Temper.
+  assert.ok(itemModels('Phones', 'Apple', custom).includes('iPhone 18 Pro Max'));
+  assert.ok(itemModels('Phones', 'Apple', custom).includes('iPhone 18'));
+  assert.ok(itemModels('Case/Temper', 'Apple', custom).includes('18 Pro Max'));
+  assert.ok(!itemModels('Case/Temper', 'Apple', custom).includes('iPhone 18 Pro Max'));
+  // A custom model only joins its own brand's list.
+  assert.ok(!itemModels('Phones', 'Apple', custom).includes('Galaxy S27'));
+  assert.ok(itemModels('Phones', 'Samsung', custom).includes('Galaxy S27'));
+  // No custom list passed: the catalog alone, as before.
+  assert.ok(!itemModels('Phones', 'Apple').includes('iPhone 18 Pro Max'));
+});
+
+test('itemModels: no MacBook models in Case/Temper, where no case or glass is sold for them', () => {
+  const ct = itemModels('Case/Temper', 'Apple');
+  assert.ok(ct.length > 0);
+  assert.ok(!ct.some((n) => n.startsWith('MacBook')), 'a MacBook model leaked into Case/Temper');
+  assert.ok(!itemModels('Cases', 'Apple').some((n) => n.startsWith('MacBook')));
+  assert.ok(!itemModels('Tempered Glass', 'Apple').some((n) => n.startsWith('MacBook')));
+  // Other categories keep the full Apple list, MacBooks included.
+  assert.ok(itemModels('Phones', 'Apple').includes('MacBook Air 13 M2'));
+});
+
 test('itemModels: no brand (or a brand outside the catalog) means no chips', () => {
   assert.deepEqual(itemModels('Cases', ''), []);
   assert.deepEqual(itemModels('Accessories', 'Audio'), []);
@@ -211,33 +242,39 @@ test('pagePOS: switching subcategory resets the model and redraws its row', () =
   assert.match(drawSubcats, /drawFamilies\(\);/);
 });
 
-test('item form: Category and Subcategory are datalist inputs, Model is a chips picker', () => {
-  // Still <input> elements (free typing), pointed at datalists.
-  assert.match(formJs, /inp\('category', i\?\.category, 'list="itemcats"'\)/);
-  assert.match(formJs, /inp\('subcategory', i\?\.subcategory, 'list="itemsubcats"'\)/);
+test('item form: Category and Subcategory are closed selects, Model is a dropdown plus chips', () => {
+  // Closed <select> elements of the existing values (plus "＋ Add
+  // new…") — no free-text input can file a near-duplicate any more.
+  assert.match(formJs, /<select name="category">\$\{optionsHtml\(itemCategories\(items\), i\?\.category\)\}<\/select>/);
+  assert.match(formJs, /<select name="subcategory">\$\{optionsHtml\(itemSubcategories\(items, \(i\?\.category \|\| ''\)\.trim\(\)\), i\?\.subcategory\)\}<\/select>/);
+  assert.doesNotMatch(formJs, /list="itemcats"/);
+  assert.doesNotMatch(formJs, /list="itemsubcats"/);
+  assert.doesNotMatch(formJs, /<datalist/);
+  // Models: a dropdown adds one, the checked ones sit under it as
+  // removable chips, and the hidden field keeps the comma list the
+  // POS splits on. The dropdown offers catalog + custom models.
+  assert.match(formJs, /id="modeladd"/);
   assert.match(formJs, /id="modelchips"/);
   assert.match(formJs, /<input type="hidden" name="model"/);
-  assert.doesNotMatch(formJs, /sel\('category'/);
-  assert.doesNotMatch(formJs, /sel\('subcategory'/);
-  assert.doesNotMatch(formJs, /sel\('model'/);
-  // The chips are drawn from the catalog helper for the chosen brand,
-  // and there is no free-text field left to add a model by hand.
   assert.match(formJs, /data-chip=/);
-  assert.match(formJs, /itemModels\(cat\.value\.trim\(\), sub\.value\.trim\(\)\)/);
-  assert.doesNotMatch(formJs, /id="newmodel"/);
-  assert.doesNotMatch(formJs, /id="addmodel"/);
+  assert.match(formJs, /＋ Add new model…/);
+  assert.match(formJs, /itemModels\(cat\.value\.trim\(\), sub\.value\.trim\(\), customModels\)/);
+  // A new model is saved on the server, not just typed into the form.
+  assert.match(formJs, /await POST\('\/custom-models', \{ brand, name \}\)/);
+  assert.match(formJs, /let customModels = await GET\('\/custom-models'\)\.catch\(\(\) => \[\]\);/);
 });
 
-test('item form: changing a level above refreshes the model chips', () => {
-  // Typing or picking a category rebuilds the subcategory and model
-  // datalists; typing or picking a subcategory rebuilds the model one.
-  assert.match(formJs, /drawChips\(\); \};/);
-  assert.match(formJs, /cat\.oninput = \(\) => \{/);
-  assert.match(formJs, /sub\.oninput = drawChips;/);
+test('item form: changing a level above refreshes the levels below', () => {
+  // Picking a category rebuilds the subcategory dropdown and the
+  // model picker; picking a subcategory rebuilds the model picker.
+  assert.match(formJs, /growSelect\(cat, 'New category', \(\) => \{/);
+  assert.match(formJs, /sub\.innerHTML = optionsHtml\(subs,/);
+  assert.match(formJs, /growSelect\(sub, 'New subcategory \(brand\)', drawModels\);/);
+  assert.match(formJs, /growSelect\(sup, 'New supplier'\);/);
 });
 
 test('item form and details show the model field', () => {
-  assert.match(formJs, /Models — check every model this item fits/);
+  assert.match(formJs, /Models — add every model this item fits/);
   assert.match(js, /Model<\/td><td>\$\{esc\(i\.model\)\}<\/td>/);
 });
 

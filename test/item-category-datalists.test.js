@@ -1,23 +1,26 @@
 'use strict';
-// Item form Category / Subcategory lists (reworked 2026-12-15). The two
-// fields keep the pick-from-a-list gesture (datalist inputs, free typing
-// still possible), but the lists are no longer whatever free text
-// accumulated on the items:
+// Item form Category / Subcategory lists (reworked 2026-12-15, closed
+// dropdowns 2026-12-21). The fields are real <select> elements now —
+// the existing values plus one "＋ Add new…" entry — instead of
+// free-text inputs with suggestions, where a slip like 'APPLE' filed
+// a second value next to 'Apple':
 //  - Categories: the shop's cleaned set first, in the fixed order the
 //    till shows, then any other category already in use. A new category
-//    can still be created by typing it — it joins the list.
+//    is created through "＋ Add new…" — it joins the list.
 //  - Subcategories: only the chosen category's own list — its guided
 //    values (brands for Cases / Tempered Glass / Phones / Parts, types
 //    for Accessories, carriers for Recharge) plus the subcategories
 //    already used inside that category — never all of them mixed.
-//  - Server guard on creation: a value that already exists (trimmed,
-//    case-insensitive) reuses the existing spelling instead of filing a
-//    near-duplicate — for the category, for the subcategory inside its
-//    category, and for each model inside its category + subcategory.
-//    Edits are never rewritten.
+//  - Server guard, on creation and on edit: a value that already
+//    exists (trimmed, case-insensitive) reuses the existing spelling
+//    instead of filing a near-duplicate — for the category, for the
+//    subcategory inside its category, for the supplier, and (creation
+//    only) for each model inside its category + subcategory. On an
+//    edit the item's own row is excluded, so a spelling only this
+//    item carries is never rewritten under it.
 // These tests pull the helpers out of editItem in public/app.js and run
-// them directly, plus static checks that the datalists are wired up,
-// plus HTTP checks of the creation guard. They fail if the lists, the
+// them directly, plus static checks that the selects are wired up,
+// plus HTTP checks of the guard. They fail if the lists, the
 // filtering or the guard go missing.
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -119,24 +122,36 @@ test('itemSubcategories: no category chosen means no suggestions, never a mix of
   assert.deepEqual(itemSubcategories(items, 'Nope'), []);
 });
 
-test('item form: Category and Subcategory are datalist inputs, not closed selects', () => {
-  // Still <input> elements (pick from the list, or type), pointed at datalists.
-  assert.match(formJs, /inp\('category', i\?\.category, 'list="itemcats"'\)/);
-  assert.match(formJs, /inp\('subcategory', i\?\.subcategory, 'list="itemsubcats"'\)/);
-  assert.doesNotMatch(formJs, /sel\('category'/);
-  assert.doesNotMatch(formJs, /sel\('subcategory'/);
-  // The datalists are built from the two helpers above.
-  assert.match(formJs, /<datalist id="itemcats">\$\{itemCategories\(items\)\.map\(\(c\) => `<option value="\$\{esc\(c\)\}">`\)\.join\(''\)\}<\/datalist>/);
-  assert.match(formJs, /<datalist id="itemsubcats">\$\{itemSubcategories\(items, \(i\?\.category \|\| ''\)\.trim\(\)\)\.map\(\(s\) => `<option value="\$\{esc\(s\)\}">`\)\.join\(''\)\}<\/datalist>/);
+test('item form: Category, Subcategory and Supplier are closed selects with an Add new entry', () => {
+  // Real <select> elements: the existing values, plus "＋ Add new…" —
+  // the free-text datalist inputs are gone, so nothing can be typed
+  // into the fields themselves any more.
+  assert.match(formJs, /<select name="category">\$\{optionsHtml\(itemCategories\(items\), i\?\.category\)\}<\/select>/);
+  assert.match(formJs, /<select name="subcategory">\$\{optionsHtml\(itemSubcategories\(items, \(i\?\.category \|\| ''\)\.trim\(\)\), i\?\.subcategory\)\}<\/select>/);
+  assert.match(formJs, /<select name="supplier">\$\{optionsHtml\(itemSuppliers\(items\), i\?\.supplier \?\? \(S\.p4c_enabled \? 'Parts4Cells' : ''\)\)\}<\/select>/);
+  assert.doesNotMatch(formJs, /list="itemcats"/);
+  assert.doesNotMatch(formJs, /list="itemsubcats"/);
+  assert.doesNotMatch(formJs, /<datalist/);
+  // The option lists are built by the optionsHtml helper: an empty
+  // entry first, the values, "＋ Add new…" last.
+  assert.match(formJs, /const optionsHtml = \(values, current\) => \{/);
+  assert.match(formJs, /＋ Add new…/);
+  // "＋ Add new…" goes through a prompt and restores the previous
+  // choice when cancelled (growSelect).
+  assert.match(formJs, /const growSelect = \(el, label, after\) => \{/);
+  assert.match(formJs, /else el\.value = prev;/);
 });
 
-test('item form: changing the category refreshes the subcategory list', () => {
-  assert.match(formJs, /\$\('#itemsubcats', m\)\.innerHTML = itemSubcategories\(items, cat\.value\.trim\(\)\)\.map\(\(s\) => `<option value="\$\{esc\(s\)\}">`\)\.join\(''\);/);
-  assert.match(formJs, /cat\.oninput = \(\) => \{/);
+test('item form: changing the category rebuilds the subcategory dropdown', () => {
+  assert.match(formJs, /growSelect\(cat, 'New category', \(\) => \{/);
+  assert.match(formJs, /sub\.innerHTML = optionsHtml\(subs,/);
+  assert.match(formJs, /growSelect\(sub, 'New subcategory \(brand\)', drawModels\);/);
+  assert.match(formJs, /growSelect\(sup, 'New supplier'\);/);
 });
 
-test('item form: the form loads the items before opening, like the POS does', () => {
+test('item form: the form loads the items and the custom models before opening, like the POS does', () => {
   assert.match(formJs, /const items = await GET\('\/items\?limit=5000'\);/);
+  assert.match(formJs, /let customModels = await GET\('\/custom-models'\)\.catch\(\(\) => \[\]\);/);
 });
 
 // ------------------------------------------------------------------ HTTP
@@ -195,7 +210,7 @@ async function login() {
   assert.equal(r.status, 200, JSON.stringify(r.body));
 }
 
-test('a brand-new category and subcategory can still be created by typing them', async () => {
+test('a brand-new category and subcategory can still be created', async () => {
   await login();
   const created = (await call('POST', '/api/items', { name: 'TG iPhone 15', category: 'Brand New Category', subcategory: 'Brand New Brand', price: 15, stock: 5 })).body;
   assert.equal(created.category, 'Brand New Category');
@@ -206,7 +221,8 @@ test('a brand-new category and subcategory can still be created by typing them',
   // Surrounding spaces are trimmed on creation.
   const padded = (await call('POST', '/api/items', { name: 'Padded', category: '  Gadgets  ', price: 1, stock: 1 })).body;
   assert.equal(padded.category, 'Gadgets');
-  // Renaming on edit works the same way (edits are never rewritten).
+  // Renaming on edit works the same way: a value nothing else uses
+  // yet is filed exactly as sent.
   const updated = (await call('PUT', `/api/items/${created.id}`, { category: 'Another Category', subcategory: 'Another Brand' })).body;
   assert.equal(updated.category, 'Another Category');
   assert.equal(updated.subcategory, 'Another Brand');
@@ -229,7 +245,28 @@ test('creation guard: a case variant reuses the existing spelling (category, sub
   const other = (await call('POST', '/api/items', { name: 'Screen S21 FE', category: 'Parts', subcategory: 'samsung', model: 'S21 FE', price: 90, stock: 2 })).body;
   assert.equal(other.subcategory, 'samsung'); // no 'Samsung' inside Parts yet
   assert.equal(other.model, 'S21 FE');
-  // …and an edit is not rewritten by the guard either.
+  // …but an edit is not rewritten onto a spelling only this item
+  // itself carries: inside Parts, 'samsung' exists only on this item,
+  // and the guard only reuses spellings another item already uses.
   const edited = (await call('PUT', `/api/items/${other.id}`, { subcategory: 'SAMSUNG' })).body;
   assert.equal(edited.subcategory, 'SAMSUNG');
+});
+
+test('guard: the supplier is canonicalized too, and edits reuse another item\u2019s spelling', async () => {
+  await login();
+  const first = (await call('POST', '/api/items', { name: 'Guard One', category: 'Phones', subcategory: 'Apple', supplier: 'Acme Parts', price: 10, stock: 1 })).body;
+  assert.equal(first.category, 'Phones');
+  assert.equal(first.subcategory, 'Apple');
+  assert.equal(first.supplier, 'Acme Parts');
+  // Creation: case variants of all three fields reuse the spellings
+  // already in use — 'APPLE' can never be filed next to 'Apple'.
+  const dupe = (await call('POST', '/api/items', { name: 'Guard Two', category: 'phones', subcategory: 'APPLE', supplier: 'ACME PARTS', price: 10, stock: 1 })).body;
+  assert.equal(dupe.category, 'Phones');
+  assert.equal(dupe.subcategory, 'Apple');
+  assert.equal(dupe.supplier, 'Acme Parts');
+  // Edit: the same reuse applies against the other items' spellings.
+  const third = (await call('POST', '/api/items', { name: 'Guard Three', category: 'Phones', price: 10, stock: 1 })).body;
+  const edited = (await call('PUT', `/api/items/${third.id}`, { subcategory: 'aPPLE', supplier: 'acme parts' })).body;
+  assert.equal(edited.subcategory, 'Apple');
+  assert.equal(edited.supplier, 'Acme Parts');
 });

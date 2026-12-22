@@ -368,9 +368,38 @@ function saveItem(data, id = null, actor) {
     if (k === 'grade') return String(data[k] || '').toUpperCase();
     return String(data[k] ?? '');
   };
+  // Anti-mess guard (2026-12-15, extended 2026-12-21): a category,
+  // subcategory or supplier can still be created by typing it, but when
+  // the value already exists — trimmed and compared case-insensitively
+  // — the existing spelling is reused instead of filing a near-duplicate
+  // next to it ('APPLE' can never be filed next to 'Apple'). The
+  // subcategory is matched inside its category, the context the till
+  // files it under. The guard runs on edits too and covers the
+  // supplier; on an edit the item's own row is excluded, so a spelling
+  // only this item carries is never rewritten under it.
+  const reuseSpelling = (value, rows) => {
+    const v = String(value || '').trim();
+    if (!v) return v;
+    return rows.map((r) => String(r.v || '').trim()).find((x) => x && x.toLowerCase() === v.toLowerCase()) || v;
+  };
+  const canonicalize = (d, selfId) => {
+    const notSelf = selfId ? ' AND id != ?' : '';
+    const selfParams = selfId ? [selfId] : [];
+    if ('category' in d) {
+      d.category = reuseSpelling(d.category, all(`SELECT DISTINCT category AS v FROM items WHERE active = 1${notSelf}`, ...selfParams));
+    }
+    if ('subcategory' in d) {
+      const cat = 'category' in d ? String(d.category || '').trim() : (selfId ? String(get('SELECT category FROM items WHERE id = ?', selfId)?.category || '').trim() : '');
+      d.subcategory = reuseSpelling(d.subcategory, all(`SELECT DISTINCT subcategory AS v FROM items WHERE active = 1 AND TRIM(category) = ?${notSelf}`, cat, ...selfParams));
+    }
+    if ('supplier' in d) {
+      d.supplier = reuseSpelling(d.supplier, all(`SELECT DISTINCT supplier AS v FROM items WHERE active = 1${notSelf}`, ...selfParams));
+    }
+  };
   return tx(() => {
     if (id) {
       if (!get('SELECT 1 FROM items WHERE id = ?', id)) throw notFound('Item');
+      canonicalize(data, id);
       const sets = f.filter((k) => k in data);
       if (sets.length) run(`UPDATE items SET ${sets.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`, ...sets.map(val), id);
       const after = getItem(id);
@@ -396,32 +425,17 @@ function saveItem(data, id = null, actor) {
     if (!data.name) throw new AppError('name is required');
     if (!data.kind) data.kind = 'part';
     if (!data.sku) data.sku = 'SKU' + Date.now().toString(36).toUpperCase() + crypto.randomBytes(2).toString('hex').toUpperCase();
-    // Anti-mess guard, creation only (2026-12-15): a category, subcategory
-    // or model can still be created by typing it, but when the value
-    // already exists — trimmed and compared case-insensitively — the
-    // existing spelling is reused instead of filing a near-duplicate next
-    // to it ('cases' lands in 'Case/Temper', 'samsung' under Case/Temper
-    // becomes 'Samsung'). The subcategory is matched inside its category,
-    // each model inside its category + subcategory, the contexts the till
-    // files them under. Edits are never rewritten: an old value on an
-    // existing item stays exactly as it is.
     // Merged categories (owner, 2026-12-15): 'Cases' and 'Tempered Glass'
     // became the single 'Case/Temper'. An item created under either old
     // name is filed under the merged one, so the split categories can
-    // never grow back from a typed or imported value.
+    // never grow back from a typed value. Creation only, like the model
+    // guard below: each model token is matched inside its category +
+    // subcategory, the context the till files it under.
     const CATEGORY_ALIASES = { cases: 'Case/Temper', 'tempered glass': 'Case/Temper' };
-    const reuseSpelling = (value, rows) => {
-      const v = String(value || '').trim();
-      if (!v) return v;
-      return rows.map((r) => String(r.v || '').trim()).find((x) => x && x.toLowerCase() === v.toLowerCase()) || v;
-    };
     if ('category' in data) {
       data.category = CATEGORY_ALIASES[String(data.category || '').trim().toLowerCase()] || data.category;
-      data.category = reuseSpelling(data.category, all('SELECT DISTINCT category AS v FROM items WHERE active = 1'));
     }
-    if ('subcategory' in data) {
-      data.subcategory = reuseSpelling(data.subcategory, all('SELECT DISTINCT subcategory AS v FROM items WHERE active = 1 AND TRIM(category) = ?', String(data.category || '').trim()));
-    }
+    canonicalize(data, null);
     if ('model' in data && data.model) {
       const known = all('SELECT model FROM items WHERE active = 1 AND TRIM(category) = ? AND TRIM(subcategory) = ?', String(data.category || '').trim(), String(data.subcategory || '').trim())
         .flatMap((r) => String(r.model || '').split(',').map((t) => t.trim()).filter(Boolean));
@@ -444,6 +458,25 @@ function saveItem(data, id = null, actor) {
 function deleteItem(id) {
   run('UPDATE items SET active = 0 WHERE id = ?', id);
   return { ok: true };
+}
+// Models the shop adds itself from the item form, next to the built-in
+// catalog (owner, 2026-12-21): the catalog cannot know next year's
+// phones, so a model typed once is kept per brand and offered from
+// then on. Saving the same model twice — in any case — returns the
+// row already there instead of doubling it.
+function listCustomModels() {
+  return all('SELECT * FROM custom_models ORDER BY brand COLLATE NOCASE, name COLLATE NOCASE');
+}
+function saveCustomModel({ brand, name } = {}) {
+  const b = String(brand || '').trim();
+  const n = String(name || '').trim();
+  if (!b) throw new AppError('brand is required');
+  if (!n) throw new AppError('name is required');
+  const hit = all('SELECT * FROM custom_models WHERE LOWER(brand) = LOWER(?)', b)
+    .find((r) => String(r.name || '').trim().toLowerCase() === n.toLowerCase());
+  if (hit) return hit;
+  const r = run('INSERT INTO custom_models (brand, name) VALUES (?, ?)', b, n);
+  return get('SELECT * FROM custom_models WHERE id = ?', Number(r.lastInsertRowid));
 }
 function adjustStock({ item_id, qty, reason = 'Adjustment', ref = '', cost = null }, actor) {
   qty = num(qty, NaN);
@@ -1866,6 +1899,7 @@ module.exports = {
   AppError, getSettings, updateSettings, getTaxes, DEFAULT_SETTINGS, audit,
   searchCustomers, getCustomer, saveCustomer, addStoreCredit,
   searchItems, getItem, saveItem, deleteItem, adjustStock, setItemOnOrder, stockCount, addSerials,
+  listCustomModels, saveCustomModel,
   listPrices, savePrice, deletePrice, quoteRepair,
   listTickets, getTicket, createTicket, updateTicket, setTicketStatus, addNote, addTicketItem, updateTicketItem, removeTicketItem, publicTicket,
   addDeposit, removeDeposit, ticketTimer, addManualTime, runningTimer, emit, WEBHOOK_EVENTS,

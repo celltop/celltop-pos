@@ -877,29 +877,33 @@ async function pageInventory(el) {
 }
 async function editItem(i, done, opts) {
   const items = await GET('/items?limit=5000');
+  // The shop's own models, added from this very form and kept on the
+  // server (the built-in catalog cannot know next year's phones).
+  let customModels = await GET('/custom-models').catch(() => []);
   // A caller (Items to create) can route the save elsewhere than the
   // plain POST /items: creating the item then also receives the stock
   // the supplier order brought in for it.
   const customSubmit = opts && opts.submit ? opts.submit : null;
-  // Category and Subcategory keep the pick-from-a-list gesture (datalist
-  // inputs), but the lists are no longer whatever free text accumulated.
+  // Category, Subcategory and Supplier are closed dropdowns (owner,
+  // 2026-12-21): the existing values, plus one "＋ Add new…" entry —
+  // no more free-text inputs with suggestions, where a slip like
+  // 'APPLE' filed a second brand next to 'Apple'. Adding goes through
+  // a prompt, and the server still reuses an existing spelling when
+  // only the case differs, so no near-duplicates come back.
   // Categories: the shop's cleaned set first, in the fixed order the till
   // shows (CATEGORY_ORDER), then any other category already in use.
   // Subcategories: only the chosen category's own list — its guided
   // values (brands for Case/Temper / Phones / Parts, types
   // for Accessories, carriers for Lucky/Chatr) plus the subcategories
   // already used inside that category — never every subcategory mixed
-  // together. Typing a new subcategory still creates it (it then joins
-  // that category's list), and the server reuses an existing spelling
-  // when only the case differs, so no near-duplicates come back.
-  // Models no longer come from the items at all: the chips are the
-  // canonical catalog models for the chosen brand, in the form the
-  // category files them in — full names for Phones / Parts, short forms
-  // ("15", "S24") for Case/Temper (the merged Cases + Tempered Glass,
-  // whose pre-merge names keep the same short-form treatment). A model
-  // already on the
-  // item stays shown (and checked) even when the catalog lacks it, so
-  // editing an item never loses its models.
+  // together.
+  // Models come from the catalog for the chosen brand plus the shop's
+  // own custom models, in the form the category files them in — full
+  // names for Phones / Parts, short forms ("15", "S24") for Case/Temper
+  // (the merged Cases + Tempered Glass, whose pre-merge names keep the
+  // same short-form treatment). A model already on the item stays
+  // shown (and checked) even when neither list has it, so editing an
+  // item never loses its models.
   const CATEGORY_ORDER = ['Case/Temper', 'Cases', 'Tempered Glass', 'Accessories', 'Phones', 'Parts', 'Lucky/Chatr', 'Recharge', 'Services'];
   const ITEM_SUBCATEGORIES = { 'Case/Temper': ['Apple', 'Samsung', 'Google', 'Motorola', 'Autres'], Cases: ['Apple', 'Samsung', 'Google', 'Motorola', 'Autres'], 'Tempered Glass': ['Apple', 'Samsung', 'Google', 'Motorola', 'Autres'], Phones: ['Apple', 'Samsung', 'Google', 'Motorola', 'Autres'], Parts: ['Apple', 'Samsung', 'Google', 'Motorola', 'Dell', 'Autres'], Accessories: ['Cables', 'Chargers', 'Audio', 'Power Banks', 'Car Mounts', 'Misc'], 'Lucky/Chatr': ['Lucky Mobile', 'Chatr'], Recharge: ['Lucky Mobile', 'Chatr'], Services: [] };
   const itemCategories = (list) => {
@@ -912,15 +916,42 @@ async function editItem(i, done, opts) {
     for (const s of existing) if (!out.some((g) => g.toLowerCase() === s.toLowerCase())) out.push(s);
     return out;
   };
-  const itemModels = (category, subcategory) => {
+  const itemSuppliers = (list) => {
+    const found = [...new Set(list.map((x) => (x.supplier || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+    return S.p4c_enabled && !found.some((s) => s.toLowerCase() === 'parts4cells') ? ['Parts4Cells', ...found] : found;
+  };
+  const itemModels = (category, subcategory, custom = []) => {
     const brand = Object.keys(MODEL_CATALOG).find((b) => b.toLowerCase() === String(subcategory || '').trim().toLowerCase());
     if (!brand) return [];
-    return [...new Set(MODEL_CATALOG[brand].map((n) => (category === 'Case/Temper' || category === 'Cases' || category === 'Tempered Glass' ? modelShortForm(brand, n) : n)))];
+    const short = category === 'Case/Temper' || category === 'Cases' || category === 'Tempered Glass';
+    const names = [...MODEL_CATALOG[brand], ...custom.filter((r) => String(r.brand || '').trim().toLowerCase() === brand.toLowerCase()).map((r) => String(r.name || '').trim()).filter(Boolean)];
+    let out = [...new Set(names.map((n) => (short ? modelShortForm(brand, n) : n)))];
+    // No cases or tempered glass are sold for MacBooks (owner,
+    // 2026-12-21): their models stay out of the case category, where
+    // they only cluttered the list.
+    if (short && brand === 'Apple') out = out.filter((n) => !n.startsWith('MacBook'));
+    return out;
   };
-  const m = modal(`<h2>${i && i.id ? 'Edit' : 'New'} item</h2><form id="itf"><p class="small muted" style="margin-top:0">Pick the Category and Subcategory from their lists — a new Subcategory can be typed in to create it. Models are picked from the catalog for the chosen brand.</p><div class="grid g2">
+  // The catalog brand a subcategory names ('apple' → 'Apple'), or null
+  // when the subcategory is no catalog brand and has no model list.
+  const catalogBrand = (subcategory) => Object.keys(MODEL_CATALOG).find((b) => b.toLowerCase() === String(subcategory || '').trim().toLowerCase()) || null;
+  // Options of a closed dropdown: an empty "—" first, the values (the
+  // current one is added when the list lacks it, and matched ignoring
+  // case so the existing spelling is what shows as chosen), and the
+  // "＋ Add new…" entry last.
+  const NEW_VALUE = '__new__';
+  const optionsHtml = (values, current) => {
+    const cur = String(current ?? '').trim();
+    const vals = [...values];
+    const hit = vals.find((v) => v.toLowerCase() === cur.toLowerCase());
+    if (cur && !hit) vals.push(cur);
+    const chosen = hit || cur;
+    return `<option value="">—</option>` + vals.map((v) => `<option value="${esc(v)}"${v === chosen ? ' selected' : ''}>${esc(v)}</option>`).join('') + `<option value="${NEW_VALUE}">＋ Add new…</option>`;
+  };
+  const m = modal(`<h2>${i && i.id ? 'Edit' : 'New'} item</h2><form id="itf"><p class="small muted" style="margin-top:0">Pick the Category, Subcategory and Supplier from their lists — use “＋ Add new…” in a list to create a new one. Models are added from the list for the chosen brand.</p><div class="grid g2">
     ${field('Name', inp('name', i?.name, 'required autofocus'))}${field('Type', sel('kind', [['part', 'Part'], ['product', 'Retail product'], ['device', 'Device (unique, serialized)'], ['service', 'Service / labor']], i?.kind || 'part'))}
     ${field('SKU (blank = auto)', inp('sku', i?.sku))}${field('Barcode', inp('barcode', i?.barcode))}
-    ${field('Category', inp('category', i?.category, 'list="itemcats"'))}${field('Subcategory', inp('subcategory', i?.subcategory, 'list="itemsubcats"'))}<div class="field" style="grid-column:1/-1"><label>Models — check every model this item fits</label><input type="hidden" name="model" value="${esc(i?.model || '')}"><div class="row" id="modelchips" style="flex-wrap:wrap"></div></div>${field('Supplier', inp('supplier', i?.supplier ?? (S.p4c_enabled ? 'Parts4Cells' : ''), 'list="sup"'))}
+    ${field('Category', `<select name="category">${optionsHtml(itemCategories(items), i?.category)}</select>`)}${field('Subcategory', `<select name="subcategory">${optionsHtml(itemSubcategories(items, (i?.category || '').trim()), i?.subcategory)}</select>`)}<div class="field" style="grid-column:1/-1"><label>Models — add every model this item fits</label><input type="hidden" name="model" value="${esc(i?.model || '')}"><select id="modeladd" style="width:100%"></select><div class="row" id="modelchips" style="flex-wrap:wrap;margin-top:6px"></div></div>${field('Supplier', `<select name="supplier">${optionsHtml(itemSuppliers(items), i?.supplier ?? (S.p4c_enabled ? 'Parts4Cells' : ''))}</select>`)}
     ${field('Supplier SKU', inp('supplier_sku', i?.supplier_sku))}${field('Low-stock level', inp('min_stock', i?.min_stock ?? 2, 'type="number" step="1"' + (i?.no_low_stock_alert ? ' disabled' : '')))}
     <div class="field"><label>&nbsp;</label><label class="check"><input type="checkbox" name="no_low_stock_alert" ${i?.no_low_stock_alert ? 'checked' : ''}> Don't alert when low on stock</label></div><div class="field"><label>&nbsp;</label><div class="small muted">For products you won't reorder: no low-stock alert, whatever the stock.</div></div>
     ${field('Cost', inp('cost', i?.cost ?? '', 'type="number" step="0.01"'))}${field('Price', inp('price', i?.price ?? '', 'type="number" step="0.01"'))}
@@ -930,35 +961,86 @@ async function editItem(i, done, opts) {
     ${field('Grade', sel('grade', [['', '—'], ['A', 'A — excellent'], ['B', 'B — good'], ['C', 'C — acceptable']], i?.grade || ''))}${field('Color', inp('color', i?.color))}
     ${field('Storage', inp('storage', i?.storage))}
     </div></div>
-    </div><datalist id="sup">${S.p4c_enabled ? '<option value="Parts4Cells">' : ''}</datalist><datalist id="itemcats">${itemCategories(items).map((c) => `<option value="${esc(c)}">`).join('')}</datalist><datalist id="itemsubcats">${itemSubcategories(items, (i?.category || '').trim()).map((s) => `<option value="${esc(s)}">`).join('')}</datalist><button class="btn primary">Save</button></form>`);
-  // Picking or typing a category refreshes the subcategory suggestions
-  // to that category's own list and redraws the model chips; picking or
-  // typing a subcategory redraws the chips with that brand's models.
+    </div><button class="btn primary">Save</button></form>`);
   const cat = $('[name=category]', m);
   const sub = $('[name=subcategory]', m);
-  // Model chips: the item fits every checked model, so it shows under
-  // each of them at the till. No commas to type — the hidden field
-  // keeps the comma list the POS splits on. The chips are the catalog
-  // models for the chosen brand (see itemModels above); models already
-  // on the item are always shown too, so an off-catalog model is kept,
-  // never silently dropped, and there is no free-text way to add one.
+  const sup = $('[name=supplier]', m);
+  // Model picker: a dropdown adds a model, the checked models sit
+  // under it as chips, and a click on a chip takes the model back off.
+  // No commas to type — the hidden field keeps the comma list the POS
+  // splits on. Models already on the item stay checked even when
+  // neither the catalog nor the custom list has them, so editing an
+  // item never loses its models.
   const modelField = $('[name=model]', m);
+  const modelAdd = $('#modeladd', m);
   let checkedModels = String(i?.model || '').split(',').map((v) => v.trim()).filter(Boolean);
-  const drawChips = () => {
-    const known = [...new Set([...itemModels(cat.value.trim(), sub.value.trim()), ...checkedModels])];
-    const val = (g) => (/^x[rs]?$/i.test(g) ? 10 : /^se$/i.test(g) ? 0 : Number(g) || Number((String(g).match(/\d+/) || [0])[0]) || 0);
-    known.sort((a, b) => val(b) - val(a) || a.localeCompare(b));
-    $('#modelchips', m).innerHTML = known.map((v) => `<button type="button" class="btn sm${checkedModels.includes(v) ? ' primary' : ''}" data-chip="${esc(v)}">${checkedModels.includes(v) ? '✓ ' : ''}${esc(v)}</button>`).join('') || '<span class="small muted">Pick a Subcategory (brand) to see its catalog models.</span>';
+  const drawModels = () => {
+    const avail = itemModels(cat.value.trim(), sub.value.trim(), customModels);
+    const genVal = (g) => (/^x[rs]?$/i.test(g) ? 10 : /^se$/i.test(g) ? 0 : Number(g) || Number((String(g).match(/\d+/) || [0])[0]) || 0);
+    const rest = avail.filter((v) => !checkedModels.includes(v)).sort((a, b) => genVal(b) - genVal(a) || a.localeCompare(b));
+    modelAdd.innerHTML = `<option value="">${avail.length || checkedModels.length ? 'Add a model…' : 'Pick a Subcategory (brand) first'}</option>` + rest.map((v) => `<option value="${esc(v)}">${esc(v)}</option>`).join('') + (catalogBrand(sub.value) ? `<option value="${NEW_VALUE}">＋ Add new model…</option>` : '');
+    $('#modelchips', m).innerHTML = checkedModels.map((v) => `<button type="button" class="btn sm primary" data-chip="${esc(v)}" title="Remove this model">${esc(v)} ✕</button>`).join('');
     $$('[data-chip]', m).forEach((b) => (b.onclick = () => {
-      const v = b.dataset.chip;
-      checkedModels = checkedModels.includes(v) ? checkedModels.filter((x) => x !== v) : [...checkedModels, v];
+      checkedModels = checkedModels.filter((x) => x !== b.dataset.chip);
       modelField.value = checkedModels.join(',');
-      drawChips();
+      drawModels();
     }));
   };
-  drawChips();
-  cat.oninput = () => { $('#itemsubcats', m).innerHTML = itemSubcategories(items, cat.value.trim()).map((s) => `<option value="${esc(s)}">`).join(''); drawChips(); };
-  sub.oninput = drawChips;
+  modelAdd.onchange = async () => {
+    const v = modelAdd.value;
+    if (!v) return;
+    if (v === NEW_VALUE) {
+      // A model the catalog does not know yet: it is saved on the
+      // server under its brand, so it joins the list for every item
+      // from then on; then it is checked for this item in the form
+      // the category files it in (short form for Case/Temper).
+      const brand = catalogBrand(sub.value);
+      const name = (prompt('New model — full name, e.g. iPhone 18 Pro Max') || '').trim();
+      if (brand && name) {
+        try {
+          const saved = await POST('/custom-models', { brand, name });
+          customModels = [...customModels.filter((r) => !(String(r.brand || '').toLowerCase() === saved.brand.toLowerCase() && String(r.name || '').toLowerCase() === saved.name.toLowerCase())), saved];
+          const short = ['Case/Temper', 'Cases', 'Tempered Glass'].includes(cat.value.trim());
+          const filed = short ? modelShortForm(brand, saved.name) : saved.name;
+          if (!checkedModels.includes(filed)) { checkedModels = [...checkedModels, filed]; modelField.value = checkedModels.join(','); }
+        } catch (e) { alert(e.message); }
+      }
+    } else if (!checkedModels.includes(v)) {
+      checkedModels = [...checkedModels, v];
+      modelField.value = checkedModels.join(',');
+    }
+    drawModels();
+  };
+  // A closed dropdown that can still grow: choosing "＋ Add new…"
+  // asks for the value and adds it as an option; cancelling (or an
+  // empty answer) restores the previous choice, and a value that only
+  // differs by case selects the existing option instead of doubling
+  // it. `after` runs once the choice settles.
+  const growSelect = (el, label, after) => {
+    let prev = el.value;
+    el.onchange = () => {
+      if (el.value === NEW_VALUE) {
+        const typed = (prompt(label) || '').trim();
+        const values = [...el.options].map((o) => o.value).filter((x) => x && x !== NEW_VALUE);
+        if (typed) el.innerHTML = optionsHtml(values, typed);
+        else el.value = prev;
+      }
+      prev = el.value;
+      if (after) after();
+    };
+  };
+  // Picking a category rebuilds the subcategory dropdown with that
+  // category's own list (keeping the current subcategory when the new
+  // category has it too) and redraws the model picker; picking a
+  // subcategory redraws the model picker with that brand's models.
+  growSelect(cat, 'New category', () => {
+    const subs = itemSubcategories(items, cat.value.trim());
+    sub.innerHTML = optionsHtml(subs, subs.some((s) => s.toLowerCase() === sub.value.trim().toLowerCase()) ? sub.value : '');
+    drawModels();
+  });
+  growSelect(sub, 'New subcategory (brand)', drawModels);
+  growSelect(sup, 'New supplier');
+  drawModels();
   // Device fields only apply to unique, serialized devices.
   const kindSel = $('[name=kind]', m);
   kindSel.onchange = () => { $('#devfields', m).style.display = kindSel.value === 'device' ? '' : 'none'; };
@@ -1670,6 +1752,16 @@ async function pagePOS(el) {
   // family stays reachable under exactly one variant.
   const itemFamilyVariant = (item, family) => {
     const base = family.base;
+    // The model field wins when it names exactly one complete variant
+    // of this family (owner, 2026-12-21): an item whose models say
+    // '17 Pro Max' is the 17 Pro Max variant even when its name does
+    // not spell the suffix right after the generation ("iPhone 17 18
+    // max Tempered Glass" reads as plain 17 by name). Several distinct
+    // values inside the family — or only the bare generation — keep
+    // the name reading below: a grouped item names one variant per
+    // name segment, and the field cannot say which.
+    const own = [...new Set(itemModels(item).filter((mv) => modelFamily(mv).key === family.key))];
+    if (own.length === 1 && own[0] !== base) return own[0];
     if (!family.gen) return base;
     const tokens = nameTokens(item.name);
     for (let k = 0; k < tokens.length; k++) {

@@ -138,10 +138,10 @@ test('pagePOS renders the subcategory row under the category row', () => {
 });
 
 test('item form and details show the subcategory field', () => {
-  // The fields are datalist inputs now (item-category-datalists.test.js):
-  // same fields, pointed at the dropdown lists of existing values.
-  assert.match(js, /field\('Category', inp\('category', i\?\.category, 'list="itemcats"'\)\)/);
-  assert.match(js, /field\('Subcategory', inp\('subcategory', i\?\.subcategory, 'list="itemsubcats"'\)\)/);
+  // The fields are closed dropdowns now (item-category-datalists.test.js):
+  // real selects of the existing values, plus an "＋ Add new…" entry.
+  assert.match(js, /<select name="category">\$\{optionsHtml\(itemCategories\(items\), i\?\.category\)\}<\/select>/);
+  assert.match(js, /<select name="subcategory">\$\{optionsHtml\(itemSubcategories\(items, \(i\?\.category \|\| ''\)\.trim\(\)\), i\?\.subcategory\)\}<\/select>/);
   assert.match(js, /Subcategory<\/td><td>\$\{esc\(i\.subcategory\)\}<\/td>/);
 });
 

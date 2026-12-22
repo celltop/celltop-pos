@@ -212,6 +212,16 @@ const MIGRATIONS = [
   // existed — and receipts that carry no cost — keep NULL: no cost is
   // ever invented for them.
   `ALTER TABLE stock_moves ADD COLUMN cost REAL;`,
+  // Models the shop adds itself from the item form (owner, 2026-12-21):
+  // the built-in catalog in the web app cannot know next year's phones,
+  // so a model typed once in the form is kept here — one row per brand
+  // and model name — and offered next to the catalog models from then
+  // on, on every device.
+  `
+  CREATE TABLE custom_models (
+    id INTEGER PRIMARY KEY, brand TEXT NOT NULL, name TEXT NOT NULL,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+  `,
 ];
 
 function migrate() {

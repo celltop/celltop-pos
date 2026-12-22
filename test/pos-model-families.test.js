@@ -297,6 +297,35 @@ test('variants from real names: a grouped name gives each family its own segment
   ]);
 });
 
+test('variants: the model field wins when it names one complete variant (the TGP-170 glass)', () => {
+  // The owner's case (2026-12-21): item 109 is filed '17 Pro Max' in
+  // its models, but its name spells '18' right after the '17', so the
+  // name reading alone parks it under the plain 17 and he could not
+  // find it under 17 Pro Max. The model field is the truth.
+  const glass = { id: 9001, name: 'iPhone 17 18 max Tempered Glass', model: '17 Pro Max', subcategory: 'Apple', category: 'Case/Temper', kind: 'product', stock: 7 };
+  const items = [...REAL_CT, glass];
+  const f17 = posFamilies(items, 'Case/Temper', 'Apple').find((f) => f.key === '17');
+  assert.ok(f17.variants.includes('17 Pro Max'));
+  assert.equal(itemFamilyVariant(glass, f17), '17 Pro Max');
+  assert.deepEqual(underVariant(items, 'Apple', '17', '17 Pro Max').filter((n) => n === glass.name), [glass.name]);
+  assert.ok(!underVariant(items, 'Apple', '17', '17').includes(glass.name), 'the glass must not sit under the plain 17 any more');
+});
+
+test('variants: a grouped item with several model values in one family keeps the name reading', () => {
+  // The shop's item 2: one glass for 18 Pro / 17 Pro / 17 / 16 Pro.
+  // Its model field names two values inside family 17 ('17' and
+  // '17 Pro') and two inside family 16 — ambiguous there, so those
+  // families keep reading their own segment of the name, exactly as
+  // before. Family 18 names only the bare generation in the field,
+  // so it reads the name too.
+  const grouped = { id: 9002, name: 'iPhone 18 Pro / 17 Pro / 17 / 16 Pro Tempered Glass', model: '18,17,16,16 Pro,17 Pro', subcategory: 'Apple', category: 'Case/Temper', kind: 'product', stock: 16 };
+  const items = [...REAL_CT, grouped];
+  const fam = (k) => posFamilies(items, 'Case/Temper', 'Apple').find((f) => f.key === k);
+  assert.equal(itemFamilyVariant(grouped, fam('17')), '17 Pro');
+  assert.equal(itemFamilyVariant(grouped, fam('16')), '16 Pro');
+  assert.equal(itemFamilyVariant(grouped, fam('18')), '18 Pro');
+});
+
 test('variants from real names: single-variant families stay direct', () => {
   const apple = posFamilies(REAL_CT, 'Case/Temper', 'Apple');
   // XR: every name is the plain model — one variant, labelled by it.
