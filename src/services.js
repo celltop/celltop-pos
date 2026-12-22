@@ -138,7 +138,7 @@ const DEFAULT_SETTINGS = {
   checklist: ['Powers on', 'Screen / touch', 'Cameras', 'Speakers / mic', 'Charging port', 'Buttons', 'Face ID / Touch ID', 'Wi‑Fi / cellular', 'Water damage indicator'],
   terms: 'We are not responsible for data loss. Devices not collected within 60 days may be recycled. Repairs carry a warranty on parts and labor for the stated period; physical or liquid damage voids warranty.',
   public_url: '',
-  p4c_enabled: true,
+  p4c_enabled: false, // off in the CellTop fork (owner decision, 2026-12-21): no Parts4Cells defaults, links or cards
   // The utm_* tag only names the source of the visit (OpenRepairPOS). It carries nothing about the shop.
   p4c_search_url: 'https://parts4cells.com/catalogsearch/result/?q={query}&utm_source=openrepairpos&utm_medium=referral&utm_campaign=app_parts_links',
   p4c_account_email: '',
@@ -155,7 +155,9 @@ function emit(event, data) {
   for (const h of hooks) notify.webhook(h.url, { event, at: now(), data });
 }
 
-// Settings shops cannot change: the Parts4Cells integration is always on.
+// Settings shops cannot change from the settings screen: the
+// Parts4Cells switch stays whatever the default above says (off in
+// this fork), so it cannot be flipped back on by accident.
 const FIXED_SETTINGS = ['p4c_enabled', 'p4c_search_url'];
 function getSettings() {
   const s = { ...DEFAULT_SETTINGS };

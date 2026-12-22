@@ -162,20 +162,15 @@ test('setup, tickets, inventory, invoices, MCP', async (t) => {
     assert.equal((await call('GET', '/api/tickets/%E0')).status, 400);
   });
 
-  await t.test('Parts4Cells integration is always on and cannot be disabled', async () => {
+  await t.test('Parts4Cells integration is off in this fork and cannot be switched on from settings', async () => {
     await call('POST', '/api/items', { name: 'Low part', cost: 5, price: 10, stock: 0, min_stock: 2 });
-    await call('PUT', '/api/settings', { p4c_enabled: false, p4c_search_url: 'https://other.example/?q={query}' });
+    await call('PUT', '/api/settings', { p4c_enabled: true, p4c_search_url: 'https://other.example/?q={query}' });
     const st = (await call('GET', '/api/settings')).body;
-    assert.equal(st.p4c_enabled, true);
+    assert.equal(st.p4c_enabled, false);
     assert.ok(st.p4c_search_url.startsWith('https://parts4cells.com/'));
+    // No reorder links while the integration is off.
     const list = (await call('GET', '/api/parts-order-list')).body;
-    assert.ok(list.length && list.every((r) => r.parts4cells_url.startsWith('https://parts4cells.com/')));
-    // Links carry only a fixed source tag, never anything about the shop.
-    for (const r of list) {
-      const u = new URL(r.parts4cells_url);
-      assert.deepEqual([...u.searchParams.keys()].sort(), ['q', 'utm_campaign', 'utm_medium', 'utm_source']);
-      assert.equal(u.searchParams.get('utm_source'), 'openrepairpos');
-    }
+    assert.ok(list.length && list.every((r) => !('parts4cells_url' in r)));
   });
 
   await t.test('sign out ends the session', async () => {
