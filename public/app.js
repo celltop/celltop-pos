@@ -1071,7 +1071,7 @@ async function editItem(i, done, opts) {
 // grade, color, storage. The server composes the name ("Apple iPhone 13
 // · 128 Go · Noir"), files it under Devices → brand → model so the till
 // finds it like any item, sets stock to 1 and records the serial.
-async function newDevice(done) {
+async function newDevice(done, opts) {
   const items = await GET('/items?limit=5000');
   const brands = [...new Set(items.map((x) => (x.brand || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
   const models = [...new Set(items.map((x) => (x.model || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
@@ -1087,9 +1087,12 @@ async function newDevice(done) {
     ${field('Serial / IMEI', inp('serial', '', 'required placeholder="e.g. 352..."'))}${field('Grade', sel('grade', [['A', 'A — excellent'], ['B', 'B — good'], ['C', 'C — acceptable']], 'A'))}
     ${field('Battery %', inp('battery_pct', '', 'type="number" min="0" max="100" step="1" placeholder="e.g. 85"'))}${field('Storage', inp('storage', '', 'placeholder="e.g. 128 Go"'))}
     ${field('Color', inp('color', '', 'placeholder="e.g. Noir"'))}${field('Price', inp('price', '', 'type="number" step="0.01" required'))}
-    ${field('Cost (optional)', inp('cost', '', 'type="number" step="0.01"'))}
+    ${field('Cost (optional)', inp('cost', '', 'type="number" step="0.01"'))}${opts && opts.supplier !== undefined ? field('Supplier', inp('supplier', opts.supplier)) : ''}
     </div><datalist id="devbrands">${brands.map((b) => `<option value="${esc(b)}">`).join('')}</datalist><datalist id="devmodels">${models.map((b) => `<option value="${esc(b)}">`).join('')}</datalist><datalist id="devcats">${cats.map((c) => `<option value="${esc(c)}">`).join('')}</datalist><button class="btn primary">Save device</button></form>`);
-  $('#dvf', m).onsubmit = act(async (e) => { const f = form(e.target); const r = await POST('/items', { ...f, kind: 'device' }); closeModal(); done(r); });
+  // A caller inside another flow (the Reception page) can route the
+  // creation through its own endpoint and prefill the supplier; the
+  // plain Inventory use posts to /items as always.
+  $('#dvf', m).onsubmit = act(async (e) => { const f = form(e.target); const body = { ...f, kind: 'device' }; const r = opts && opts.submit ? await opts.submit(body) : await POST('/items', body); closeModal(); done(r); });
 }
 // A supplier order CSV (e.g. a MobileSentrix order download) has one line
 // per product ordered; the orders-list export has one line per order and no
@@ -1269,7 +1272,7 @@ async function pageReception(el) {
       <div class="field"><label>Supplier</label><select id="rsup">${supplierOptions(draft.supplier)}</select></div>
       <div class="field"><label>Invoice number</label><input id="rinv" value="${esc(draft.invoice)}" placeholder="The number on the supplier's invoice"></div>
     </div>
-    <div class="row" style="margin-top:10px"><button class="btn sm" id="rmode-scan" type="button">Scan / search</button><button class="btn sm" id="rmode-browse" type="button">Browse</button></div>
+    <div class="row" style="margin-top:10px"><button class="btn sm" id="rmode-scan" type="button">Scan / search</button><button class="btn sm" id="rmode-browse" type="button">Browse</button><button class="btn sm" id="rmode-device" type="button">Add device</button></div>
     <div id="rscanbox">
     <div class="field" style="margin-top:10px"><label>Scan or search a product</label><div class="row"><input class="grow" id="rscan" placeholder="Scan a barcode, or type a SKU, a supplier SKU or a name — then Enter" autofocus><button class="btn primary" id="rsearch" type="button">Search</button></div></div>
     <div id="rres"></div>
@@ -1297,11 +1300,16 @@ async function pageReception(el) {
   };
   invInp.oninput = () => { draft.invoice = invInp.value; saveReceiveDraft(); };
   const lineTotal = (l) => (Number(l.qty) || 0) * (Number(l.cost) || 0);
+  // A device line is one unit by construction — its quantity is not
+  // an editable number, just the fixed 1 it was created with.
+  const qtyCell = (l, idx) => (l.device
+    ? '<input type="number" value="1" disabled style="width:90px">'
+    : `<input type="number" min="1" step="1" value="${esc(l.qty)}" data-lq="${idx}" style="width:90px">`);
   const drawLines = () => {
     const wrap = $('#rlines', el);
     if (!draft.lines.length) { wrap.innerHTML = '<div class="empty">Nothing yet — scan or search a product to start the invoice.</div>'; return; }
     const total = draft.lines.reduce((s, l) => s + lineTotal(l), 0);
-    wrap.innerHTML = `<table><tr><th>Product</th><th class="right" style="width:110px">Qty</th><th class="right" style="width:140px">Unit cost</th><th class="right" style="width:130px">Line total</th><th style="width:44px"></th></tr>${draft.lines.map((l, idx) => `<tr><td>${esc(l.name)}<div class="small muted mono">${esc(l.supplier_sku || l.sku || '')}</div></td><td><input type="number" min="1" step="1" value="${esc(l.qty)}" data-lq="${idx}" style="width:90px"></td><td><input type="number" min="0" step="0.01" value="${esc(l.cost)}" data-lc="${idx}" style="width:120px"></td><td class="right" data-lt="${idx}">${money(lineTotal(l))}</td><td><button class="btn sm danger" data-lx="${idx}" aria-label="Remove">✕</button></td></tr>`).join('')}<tr><td colspan="3" class="right"><b>Total</b></td><td class="right"><b id="rtotal">${money(total)}</b></td><td></td></tr></table>`;
+    wrap.innerHTML = `<table><tr><th>Product</th><th class="right" style="width:110px">Qty</th><th class="right" style="width:140px">Unit cost</th><th class="right" style="width:130px">Line total</th><th style="width:44px"></th></tr>${draft.lines.map((l, idx) => `<tr><td>${esc(l.name)}<div class="small muted mono">${esc(l.supplier_sku || l.sku || '')}</div></td><td>${qtyCell(l, idx)}</td><td><input type="number" min="0" step="0.01" value="${esc(l.cost)}" data-lc="${idx}" style="width:120px"></td><td class="right" data-lt="${idx}">${money(lineTotal(l))}</td><td><button class="btn sm danger" data-lx="${idx}" aria-label="Remove">✕</button></td></tr>`).join('')}<tr><td colspan="3" class="right"><b>Total</b></td><td class="right"><b id="rtotal">${money(total)}</b></td><td></td></tr></table>`;
     // Keystrokes update the draft and the totals in place — a full
     // redraw per keystroke would lose the input's focus.
     $$('[data-lq]', wrap).forEach((x) => (x.oninput = () => { const l = draft.lines[Number(x.dataset.lq)]; l.qty = x.value; $(`[data-lt="${x.dataset.lq}"]`, wrap).textContent = money(lineTotal(l)); $('#rtotal', wrap).textContent = money(draft.lines.reduce((s, y) => s + lineTotal(y), 0)); saveReceiveDraft(); }));
@@ -1309,10 +1317,23 @@ async function pageReception(el) {
     $$('[data-lx]', wrap).forEach((b) => (b.onclick = () => { draft.lines.splice(Number(b.dataset.lx), 1); saveReceiveDraft(); drawLines(); scan.focus(); }));
   };
   const addLine = (item) => {
-    if (item.kind === 'device' || item.kind === 'service') { toast(`“${item.name}” is a ${item.kind} — devices and services are not received on a reception`, true); return; }
+    // An existing device is never scanned, searched or browsed onto a
+    // reception: a delivered phone comes in through “Add device”,
+    // created for this invoice. The server refuses it too.
+    if (item.kind === 'device') { toast(`“${item.name}” is a device — devices are received with “Add device”`, true); return; }
+    if (item.kind === 'service') { toast(`“${item.name}” is a service — services are not received on a reception`, true); return; }
     const ex = draft.lines.find((l) => l.item_id === item.id);
     if (ex) ex.qty = (Number(ex.qty) || 0) + 1;
     else draft.lines.push({ item_id: item.id, name: item.name, sku: item.sku || '', supplier_sku: item.supplier_sku || '', qty: 1, cost: item.cost ?? '' });
+    saveReceiveDraft();
+    drawLines();
+  };
+  // A device created through “Add device” joins the invoice as a
+  // fixed line of one unit at the cost typed in the form; the line
+  // can never merge or grow — one device, one serial, one unit.
+  const addDeviceLine = (item) => {
+    if (draft.lines.some((l) => l.item_id === item.id)) { toast('That device is already on this invoice', true); return; }
+    draft.lines.push({ item_id: item.id, name: item.name, sku: item.sku || '', supplier_sku: item.supplier_sku || '', qty: 1, cost: item.cost || '', device: true });
     saveReceiveDraft();
     drawLines();
   };
@@ -1501,6 +1522,20 @@ async function pageReception(el) {
   };
   rq('#rmode-scan').onclick = () => setMode('scan');
   rq('#rmode-browse').onclick = () => setMode('browse');
+  // “Add device”: a delivered phone is not scanned or browsed onto
+  // the invoice — it is created, serial and all, through the usual
+  // New device form, on the create-only route like any product
+  // created here, prefilled with the reception's supplier. The
+  // server holds the new device at stock 0 until this reception is
+  // saved, so saving is the device's one stock-in.
+  rq('#rmode-device').onclick = () => {
+    newDevice((r) => {
+      const at = items.findIndex((x) => x.id === r.id);
+      if (at >= 0) items[at] = r; else items.push(r);
+      addDeviceLine(r);
+      toast(`Created ${r.name} — added to the invoice`);
+    }, { supplier: draft.supplier, submit: (f) => POST('/items/receive-create', f) });
+  };
   setMode('scan');
   drawLines();
   $('#rgo', el).onclick = act(async () => {

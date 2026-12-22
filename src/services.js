@@ -356,7 +356,7 @@ function deviceName(data) {
   const extra = [String(data.storage || '').trim(), String(data.color || '').trim()].filter(Boolean).join(' · ');
   return extra ? `${base} · ${extra}` : base;
 }
-function saveItem(data, id = null, actor) {
+function saveItem(data, id = null, actor, opts = {}) {
   const f = ['sku', 'name', 'category', 'subcategory', 'model', 'brand', 'battery_pct', 'grade', 'color', 'storage', 'kind', 'cost', 'price', 'min_stock', 'no_low_stock_alert', 'on_order', 'supplier', 'supplier_sku', 'barcode', 'taxable'];
   const val = (k) => {
     if (['cost', 'price', 'min_stock'].includes(k)) return Number(data[k]) || 0;
@@ -420,8 +420,14 @@ function saveItem(data, id = null, actor) {
     const newId = Number(r.lastInsertRowid);
     if (data.kind === 'device') {
       // One unit, one serial: stock is 1 by construction, and the serial
-      // is the thing that can only sell once (see takeSerial).
-      adjustStock({ item_id: newId, qty: 1, reason: 'Opening stock' }, actor);
+      // is the thing that can only sell once (see takeSerial). A device
+      // created for a reception (opts.deferStock, set by the service
+      // layer only — never from client input) is the one exception: it
+      // waits at stock 0 with no move, because recording the reception
+      // is its stock-in — a single 'Received' move under the invoice
+      // ref at the received cost, instead of an opening-stock move
+      // that would double the unit and lose the cost.
+      if (!opts.deferStock) adjustStock({ item_id: newId, qty: 1, reason: 'Opening stock' }, actor);
       run('INSERT INTO serials (item_id, serial) VALUES (?, ?)', newId, String(data.serial).trim());
     } else if (Number(data.stock)) adjustStock({ item_id: newId, qty: Number(data.stock), reason: 'Opening stock' }, actor);
     return getItem(newId);
@@ -658,6 +664,16 @@ function invoiceRef(supplier, invoiceNumber) {
 // whichever way it came in. Unlike the import, every line names its
 // product by id — an unknown product is created first (the window
 // does that), never skipped or parked in "Items to create".
+// Creating a product from inside a reception (the create-only route):
+// a regular product is a plain creation, but a device is created
+// WITHOUT its usual opening stock — the reception that records it is
+// its stock-in, so the device lands at exactly one unit with a single
+// 'Received' move under the invoice ref (see receiveSupplierInvoice).
+// Creation only: this function takes no item id, so it can never edit.
+function saveReceptionItem(data, actor) {
+  if (data && data.kind === 'device') return saveItem(data, null, actor, { deferStock: true });
+  return saveItem(data, null, actor);
+}
 function receiveSupplierInvoice({ supplier = '', invoice_number = '', lines } = {}, actor) {
   const sup = String(supplier || '').trim();
   if (!sup) throw new AppError('Supplier is required');
@@ -677,7 +693,19 @@ function receiveSupplierInvoice({ supplier = '', invoice_number = '', lines } = 
     for (const line of lines) {
       const item = get('SELECT * FROM items WHERE id = ?', Number(line.item_id));
       if (!item || !item.active) throw new AppError('A product on this invoice no longer exists — take its line off and try again');
-      if (item.kind === 'device' || item.kind === 'service') throw new AppError(`"${item.name}" is a ${item.kind} — devices and services never take received stock`);
+      if (item.kind === 'service') throw new AppError(`"${item.name}" is a service — services never take received stock`);
+      if (item.kind === 'device') {
+        // The only device a reception may take is one created a moment
+        // ago through its "Add device" button: deferStock left it at
+        // stock 0 with no stock move, and receiving it here — one
+        // unit, this ref, the line's cost — is its one stock-in. Any
+        // other device already has a stock history (in stock, or
+        // sold), so it did not arrive on this invoice.
+        const moves = get('SELECT COUNT(*) AS n FROM stock_moves WHERE item_id = ?', item.id);
+        if (Number(line.qty) !== 1 || item.stock !== 0 || (moves && moves.n > 0)) {
+          throw new AppError(`"${item.name}" is a device — devices are received with “Add device”, not as a line`);
+        }
+      }
       const qty = posQty(line.qty);
       const cost = lineCost(line);
       if (cost === null) costKnown = false; else total += qty * cost;
@@ -2040,7 +2068,7 @@ function dashboard() {
 }
 
 module.exports = {
-  friendlyError, importItems, importSupplierOrder, receiveSupplierInvoice, listSupplierOrders, getSupplierOrder, listPendingItems, dismissPendingItem, createItemFromPending, cleanPendingName,
+  friendlyError, importItems, importSupplierOrder, receiveSupplierInvoice, saveReceptionItem, listSupplierOrders, getSupplierOrder, listPendingItems, dismissPendingItem, createItemFromPending, cleanPendingName,
   AppError, getSettings, updateSettings, getTaxes, DEFAULT_SETTINGS, audit,
   searchCustomers, getCustomer, saveCustomer, addStoreCredit,
   searchItems, getItem, saveItem, deleteItem, adjustStock, setItemOnOrder, stockCount, addSerials,

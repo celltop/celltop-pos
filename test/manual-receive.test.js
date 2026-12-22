@@ -155,6 +155,96 @@ test('the Reception page is a routed page named Reception, and its Browse mode l
   assert.ok(section.includes('localStorage'), 'the draft persists in localStorage');
 });
 
+test('a tech receives a phone through Add device: created at stock 0, received as exactly one unit with one Received move at cost', async () => {
+  await setup();
+  await call('POST', '/api/users', { name: 'Dev Tech', email: `devtech-${uniq}@x.com`, password: 'password123', role: 'tech' });
+  await call('POST', '/api/login', { email: `devtech-${uniq}@x.com`, password: 'password123' });
+  // Created through the create-only receiving route, the way the
+  // Reception page's "Add device" button does it.
+  const created = await call('POST', '/api/items/receive-create', { kind: 'device', brand: 'Apple', model: 'iPhone 13', category: 'Phones', serial: `IMEI-DV-${uniq}`, grade: 'B', battery_pct: 88, storage: '128 Go', color: 'Noir', supplier: '2nd Turn', cost: 300, price: 450 });
+  assert.equal(created.status, 200, JSON.stringify(created.body));
+  const dev = created.body;
+  assert.equal(dev.kind, 'device');
+  // No opening stock: the reception is the stock-in, so the device
+  // waits at 0 with no stock move at all — and its serial is kept.
+  assert.equal(dev.stock, 0);
+  assert.equal(dev.moves.length, 0);
+  assert.equal(dev.serials[0].serial, `IMEI-DV-${uniq}`);
+  const invNo = `DV1-${uniq}`;
+  const r = await call('POST', '/api/items/receive-invoice', { supplier: '2nd Turn', invoice_number: invNo, lines: [{ item_id: dev.id, qty: 1, cost: 300 }] });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.ref, `2nd Turn-${invNo}`);
+  assert.equal(r.body.total_cost, 300);
+  await call('POST', '/api/login', { email: EMAIL, password: PASSWORD });
+  const after = (await call('GET', `/api/items/${dev.id}`)).body;
+  assert.equal(after.stock, 1, 'exactly one unit in stock — no double stock-in');
+  const received = after.moves.filter((mv) => mv.reason === 'Received');
+  assert.equal(received.length, 1, 'exactly one Received move');
+  assert.equal(received[0].ref, `2nd Turn-${invNo}`);
+  assert.equal(Number(received[0].cost), 300);
+  assert.equal(after.moves.filter((mv) => mv.reason === 'Opening stock').length, 0, 'no opening-stock move');
+  const detail = (await call('GET', `/api/items/orders/detail?ref=${encodeURIComponent(`2nd Turn-${invNo}`)}`)).body;
+  assert.equal(detail.received.length, 1);
+  assert.equal(detail.received[0].item_id, dev.id);
+  assert.equal(detail.received[0].cost, 300);
+  assert.equal(detail.total_cost, 300);
+});
+
+test('a device that already exists is refused as a reception line — only Add device receives phones', async () => {
+  await setup();
+  const dev = (await call('POST', '/api/items', { kind: 'device', brand: 'Samsung', model: 'Galaxy S23', category: 'Phones', serial: `IMEI-EX-${uniq}`, grade: 'A', battery_pct: 95, supplier: '2nd Turn', cost: 350, price: 520 })).body;
+  assert.ok(dev.id, JSON.stringify(dev));
+  assert.equal(dev.stock, 1);
+  const r = await call('POST', '/api/items/receive-invoice', { supplier: '2nd Turn', invoice_number: `DV2-${uniq}`, lines: [{ item_id: dev.id, qty: 1, cost: 350 }] });
+  assert.equal(r.status, 400, JSON.stringify(r.body));
+  assert.match(r.body.error || '', /Add device/);
+  const after = (await call('GET', `/api/items/${dev.id}`)).body;
+  assert.equal(after.stock, 1);
+  assert.equal(after.moves.filter((mv) => mv.reason === 'Received').length, 0);
+});
+
+test('a mixed reception (parts + a device) records in one transaction, and the duplicate guard covers it', async () => {
+  await setup();
+  const part = (await call('POST', '/api/items', { name: 'Mixed Reception Part', kind: 'part', category: 'Parts', supplier: '2nd Turn', cost: 20, price: 60, stock: 0 })).body;
+  const dev = (await call('POST', '/api/items/receive-create', { kind: 'device', brand: 'Google', model: 'Pixel 8', category: 'Phones', serial: `IMEI-MX-${uniq}`, grade: 'B', battery_pct: 91, supplier: '2nd Turn', cost: 280, price: 420 })).body;
+  assert.ok(dev.id, JSON.stringify(dev));
+  assert.equal(dev.stock, 0);
+  const invNo = `DV3-${uniq}`;
+  const lines = [{ item_id: part.id, qty: 2, cost: 20 }, { item_id: dev.id, qty: 1, cost: 280 }];
+  const r = await call('POST', '/api/items/receive-invoice', { supplier: '2nd Turn', invoice_number: invNo, lines });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.total_cost, 320);
+  assert.equal((await call('GET', `/api/items/${part.id}`)).body.stock, 2);
+  assert.equal((await call('GET', `/api/items/${dev.id}`)).body.stock, 1);
+  const detail = (await call('GET', `/api/items/orders/detail?ref=${encodeURIComponent(`2nd Turn-${invNo}`)}`)).body;
+  assert.equal(detail.received.length, 2);
+  assert.equal(detail.total_cost, 320);
+  // Same supplier + invoice number again: refused as a whole, and
+  // neither stock moves.
+  const again = await call('POST', '/api/items/receive-invoice', { supplier: '2nd Turn', invoice_number: invNo, lines });
+  assert.equal(again.status, 400, JSON.stringify(again.body));
+  assert.match(again.body.error || '', /already received/i);
+  assert.equal((await call('GET', `/api/items/${part.id}`)).body.stock, 2);
+  assert.equal((await call('GET', `/api/items/${dev.id}`)).body.stock, 1);
+  // And the received device cannot be received a second time under a
+  // fresh invoice number either: it is an existing device now.
+  const sneaky = await call('POST', '/api/items/receive-invoice', { supplier: '2nd Turn', invoice_number: `DV4-${uniq}`, lines: [{ item_id: dev.id, qty: 1, cost: 280 }] });
+  assert.equal(sneaky.status, 400, JSON.stringify(sneaky.body));
+  assert.match(sneaky.body.error || '', /Add device/);
+});
+
+test('the Reception page has an Add device button wired to the New device form on the create-only route', () => {
+  const js = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
+  const start = js.indexOf('async function pageReception');
+  assert.notEqual(start, -1, 'pageReception exists');
+  const page = js.slice(start, js.indexOf('async function supplierOrderDetail', start));
+  assert.ok(page.includes('id="rmode-device"'), 'the Add device button sits with the mode buttons');
+  assert.ok(page.includes('>Add device</button>'), 'the button reads Add device');
+  assert.ok(page.includes('newDevice('), 'it opens the usual New device form');
+  assert.ok(page.includes('addDeviceLine('), 'the saved device joins the lines through addDeviceLine');
+  assert.ok(page.includes('devices are received with “Add device”'), 'an existing device tapped as a line is refused with the Add device message');
+});
+
 test('the Reception scan lookup also runs from a Search button and the change event, not only Enter', () => {
   // Regression (2026-12-22): on Malek's iPhone, typing a nonexistent
   // code in the scan field did nothing — the lookup was bound only
