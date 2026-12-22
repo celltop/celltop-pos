@@ -840,11 +840,7 @@ async function pageInventory(el) {
     // already ordered so it is not ordered twice; the flag clears
     // itself server-side when the stock comes back in.
     const showOrder = lowMode && isRole('manager');
-    // Cost is manager-and-up data (owner, 2026-12-21): for a tech the
-    // API does not send the field at all, and the column is not
-    // rendered either — nothing to show, not a hidden $0.00.
-    const showCost = isRole('manager');
-    const cols = (showOrder ? 1 : 0) + (showCost ? 1 : 0) + 5;
+    const cols = (showOrder ? 1 : 0) + 6;
     // Rows arrive grouped by category (server order): a header row opens
     // each group, and items with no category file under "Sans catégorie".
     let lastCat = null;
@@ -853,10 +849,10 @@ async function pageInventory(el) {
       const head = cat === lastCat ? '' : `<tr class="group"><td colspan="${cols}">${esc(cat || 'Sans catégorie')}</td></tr>`;
       lastCat = cat;
       const ord = showOrder ? `<td><span class="ord"><span class="ord-txt">${i.on_order ? 'Commandé' : 'En attente de commande'}</span><button type="button" class="ord-sw${i.on_order ? ' on' : ''}" data-ord="${i.id}" role="switch" aria-checked="${i.on_order ? 'true' : 'false'}" aria-label="Commandé"><span class="ord-knob"></span></button></span></td>` : '';
-      return head + `<tr class="click" data-href="#/inventory/${i.id}"><td>${esc(i.name)}<div class="small muted mono">${esc(i.sku)}</div></td><td>${esc(i.category)}</td><td>${esc(i.supplier)}</td>${showCost ? `<td class="right">${money(i.cost)}</td>` : ''}<td class="right">${money(i.price)}</td>
+      return head + `<tr class="click" data-href="#/inventory/${i.id}"><td>${esc(i.name)}<div class="small muted mono">${esc(i.sku)}</div></td><td>${esc(i.category)}</td><td>${esc(i.supplier)}</td><td class="right">${money(i.cost)}</td><td class="right">${money(i.price)}</td>
       <td class="right">${i.kind === 'service' ? '—' : `<span class="pill ${i.kind !== 'device' && !i.no_low_stock_alert && i.stock <= i.min_stock ? 'bad' : 'ok'}">${i.stock}</span>`}</td>${ord}</tr>`;
     }).join('');
-    $('#res').innerHTML = rows.length ? `<div class="table-wrap"><table><tr><th>Item</th><th>Category</th><th>Supplier</th>${showCost ? '<th class="right">Cost</th>' : ''}<th class="right">Price</th><th class="right">Stock</th>${showOrder ? '<th>Order</th>' : ''}</tr>
+    $('#res').innerHTML = rows.length ? `<div class="table-wrap"><table><tr><th>Item</th><th>Category</th><th>Supplier</th><th class="right">Cost</th><th class="right">Price</th><th class="right">Stock</th>${showOrder ? '<th>Order</th>' : ''}</tr>
       ${body}</table></div>` : '<div class="empty">No items.</div>';
     bindRows(el);
     // The toggle lives inside a clickable row: stop the click so it
@@ -1288,14 +1284,10 @@ function supplierSearchUrl(item, supplier) {
 }
 async function pageItem(el, id) {
   const i = await GET('/items/' + id);
-  // Cost and Margin tiles are manager-and-up (owner, 2026-12-21): a
-  // tech's payload carries no cost at all, so the tiles simply do not
-  // render — Margin goes too, since price + margin would give the
-  // cost back.
   el.innerHTML = pageTop(esc(i.name), `${i.kind !== 'service' ? `<span class="supfind"><button class="btn" id="supfind">Find on supplier ▾</button><span class="supmenu" id="supmenu" hidden>${SUPPLIER_SEARCH.map((s) => `<a target="_blank" rel="noopener" href="${esc(supplierSearchUrl(i, s))}">${esc(s.name)} ↗</a>`).join('')}</span></span>` : ''}${i.kind === 'device' || i.category === 'Laptop' ? `<button class="btn" id="dlabel">Print label</button><button class="btn" id="dllabel">Download label</button>` : ''}${isRole('manager') ? `<button class="btn" id="adj">Adjust stock</button><button class="btn" id="ser">Add serials</button><button class="btn" id="edit">Edit</button><button class="btn danger" id="del">Archive</button>` : ''}`) + `
-  <div class="grid ${isRole('manager') ? 'g4' : 'g2'}"><div class="card stat"><div class="n">${i.kind === 'service' ? '—' : i.stock}</div><div class="l">In stock${i.kind === 'device' || i.kind === 'service' ? '' : i.no_low_stock_alert ? ' (no low-stock alert)' : ` (alert at ${i.min_stock})`}</div></div>
-    <div class="card stat"><div class="n">${money(i.price)}</div><div class="l">Price</div></div>${isRole('manager') ? `<div class="card stat"><div class="n">${money(i.cost)}</div><div class="l">Cost</div></div>
-    <div class="card stat"><div class="n">${i.price ? Math.round(((i.price - i.cost) / i.price) * 100) : 0}%</div><div class="l">Margin</div></div>` : ''}</div>
+  <div class="grid g4"><div class="card stat"><div class="n">${i.kind === 'service' ? '—' : i.stock}</div><div class="l">In stock${i.kind === 'device' || i.kind === 'service' ? '' : i.no_low_stock_alert ? ' (no low-stock alert)' : ` (alert at ${i.min_stock})`}</div></div>
+    <div class="card stat"><div class="n">${money(i.price)}</div><div class="l">Price</div></div><div class="card stat"><div class="n">${money(i.cost)}</div><div class="l">Cost</div></div>
+    <div class="card stat"><div class="n">${i.price ? Math.round(((i.price - i.cost) / i.price) * 100) : 0}%</div><div class="l">Margin</div></div></div>
   <div class="grid g2" style="margin-top:14px"><div class="card"><h2>Stock history</h2>${i.moves.length ? `<table>${i.moves.map((m) => `<tr><td>${dt(m.created_at)}</td><td>${esc(m.reason)} ${m.ref ? (m.reason === 'Received' ? `<button class="ordlink mono" data-order="${esc(m.ref)}" title="Open this supplier order">${esc(m.ref)}</button>` : `<span class="muted mono">${esc(m.ref)}</span>`) : ''}</td><td class="right"><b>${m.qty > 0 ? '+' : ''}${esc(m.qty)}</b></td></tr>`).join('')}</table>` : '<div class="muted">No movements.</div>'}</div>
   <div class="card"><h2>Details</h2><table><tr><td class="muted">SKU</td><td class="mono">${esc(i.sku)}</td></tr><tr><td class="muted">Barcode</td><td class="mono">${esc(i.barcode)}</td></tr><tr><td class="muted">Category</td><td>${esc(i.category)}</td></tr><tr><td class="muted">Subcategory</td><td>${esc(i.subcategory)}</td></tr><tr><td class="muted">Model</td><td>${esc(i.model)}</td></tr>${i.kind === 'device' ? `<tr><td class="muted">Brand</td><td>${esc(i.brand || '')}</td></tr><tr><td class="muted">Battery</td><td>${i.battery_pct === null || i.battery_pct === undefined ? '—' : esc(i.battery_pct) + '%'}</td></tr><tr><td class="muted">Grade</td><td>${esc(i.grade || '—')}</td></tr><tr><td class="muted">Color</td><td>${esc(i.color || '—')}</td></tr><tr><td class="muted">Storage</td><td>${esc(i.storage || '—')}</td></tr>` : ''}<tr><td class="muted">Supplier</td><td>${esc(i.supplier)} <span class="mono">${esc(i.supplier_sku)}</span></td></tr><tr><td class="muted">Taxable</td><td>${i.taxable ? 'Yes' : 'No'}</td></tr></table>
     ${i.serials.length ? `<h3 style="margin-top:12px">Serials / IMEIs</h3>${i.serials.map((s) => `<span class="pill mono${s.status === 'sold' ? ' bad' : ''}">${esc(s.serial)}${s.status === 'sold' ? ' · sold' : ''}</span>`).join(' ')}` : ''}</div></div>`;
