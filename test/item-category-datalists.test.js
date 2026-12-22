@@ -11,17 +11,15 @@
 //    values (brands for Cases / Tempered Glass / Phones / Parts, types
 //    for Accessories, carriers for Recharge) plus the subcategories
 //    already used inside that category — never all of them mixed.
-//  - Server guard, on creation and on edit: a value that already
-//    exists (trimmed, case-insensitive) reuses the existing spelling
-//    instead of filing a near-duplicate — for the category, for the
-//    subcategory inside its category, for the supplier, and (creation
-//    only) for each model inside its category + subcategory. On an
-//    edit the item's own row is excluded, so a spelling only this
-//    item carries is never rewritten under it.
+//  - No server spelling guard (removed 2026-12-21, owner): the
+//    closed dropdowns are the protection now, so the server stores
+//    category, subcategory, supplier and model exactly as submitted.
+//    The HTTP checks below pin that down — and that the creation-time
+//    'Cases' / 'Tempered Glass' → 'Case/Temper' alias still applies.
 // These tests pull the helpers out of editItem in public/app.js and run
 // them directly, plus static checks that the selects are wired up,
-// plus HTTP checks of the guard. They fail if the lists, the
-// filtering or the guard go missing.
+// plus HTTP checks of the stored values. They fail if the lists or
+// the filtering go missing, or if a spelling guard comes back.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -228,45 +226,44 @@ test('a brand-new category and subcategory can still be created', async () => {
   assert.equal(updated.subcategory, 'Another Brand');
 });
 
-test('creation guard: a case variant reuses the existing spelling (category, subcategory, model)', async () => {
+test('no spelling guard: values are stored as submitted (the category alias still applies)', async () => {
   await login();
   const first = (await call('POST', '/api/items', { name: 'Case S21 FE', category: 'Cases', subcategory: 'Samsung', model: 's21 fe', price: 20, stock: 5 })).body;
   assert.equal(first.category, 'Case/Temper'); // 'Cases' merged into 'Case/Temper' (2026-12-15)
   assert.equal(first.subcategory, 'Samsung');
-  assert.equal(first.model, 's21 fe'); // nothing existed yet: kept as typed
-  // Same values, different case: no near-duplicates are filed — the
-  // existing spellings win for all three fields.
+  assert.equal(first.model, 's21 fe');
+  // Same values, different case: stored exactly as submitted — the
+  // closed dropdowns, not a server guard, keep the values clean.
+  // (The 'cases' alias still maps onto 'Case/Temper'.)
   const variant = (await call('POST', '/api/items', { name: 'Case S21 FE bis', category: 'cases', subcategory: 'SAMSUNG', model: 'S21 FE', price: 20, stock: 5 })).body;
   assert.equal(variant.category, 'Case/Temper');
-  assert.equal(variant.subcategory, 'Samsung');
-  assert.equal(variant.model, 's21 fe');
-  // The guard is scoped: the same subcategory word under another
-  // category is that category's own value, untouched by the first one.
+  assert.equal(variant.subcategory, 'SAMSUNG');
+  assert.equal(variant.model, 'S21 FE');
+  // The same subcategory word under another category is that
+  // category's own value, stored as submitted too.
   const other = (await call('POST', '/api/items', { name: 'Screen S21 FE', category: 'Parts', subcategory: 'samsung', model: 'S21 FE', price: 90, stock: 2 })).body;
-  assert.equal(other.subcategory, 'samsung'); // no 'Samsung' inside Parts yet
+  assert.equal(other.subcategory, 'samsung');
   assert.equal(other.model, 'S21 FE');
-  // …but an edit is not rewritten onto a spelling only this item
-  // itself carries: inside Parts, 'samsung' exists only on this item,
-  // and the guard only reuses spellings another item already uses.
+  // An edit is stored as submitted as well, never rewritten onto
+  // another item's spelling.
   const edited = (await call('PUT', `/api/items/${other.id}`, { subcategory: 'SAMSUNG' })).body;
   assert.equal(edited.subcategory, 'SAMSUNG');
 });
 
-test('guard: the supplier is canonicalized too, and edits reuse another item\u2019s spelling', async () => {
+test('no spelling guard: the supplier and edits are stored as submitted too', async () => {
   await login();
   const first = (await call('POST', '/api/items', { name: 'Guard One', category: 'Phones', subcategory: 'Apple', supplier: 'Acme Parts', price: 10, stock: 1 })).body;
   assert.equal(first.category, 'Phones');
   assert.equal(first.subcategory, 'Apple');
   assert.equal(first.supplier, 'Acme Parts');
-  // Creation: case variants of all three fields reuse the spellings
-  // already in use — 'APPLE' can never be filed next to 'Apple'.
+  // Creation: case variants of all three fields are kept as sent.
   const dupe = (await call('POST', '/api/items', { name: 'Guard Two', category: 'phones', subcategory: 'APPLE', supplier: 'ACME PARTS', price: 10, stock: 1 })).body;
-  assert.equal(dupe.category, 'Phones');
-  assert.equal(dupe.subcategory, 'Apple');
-  assert.equal(dupe.supplier, 'Acme Parts');
-  // Edit: the same reuse applies against the other items' spellings.
+  assert.equal(dupe.category, 'phones');
+  assert.equal(dupe.subcategory, 'APPLE');
+  assert.equal(dupe.supplier, 'ACME PARTS');
+  // Edit: no reuse of another item's spelling either.
   const third = (await call('POST', '/api/items', { name: 'Guard Three', category: 'Phones', price: 10, stock: 1 })).body;
   const edited = (await call('PUT', `/api/items/${third.id}`, { subcategory: 'aPPLE', supplier: 'acme parts' })).body;
-  assert.equal(edited.subcategory, 'Apple');
-  assert.equal(edited.supplier, 'Acme Parts');
+  assert.equal(edited.subcategory, 'aPPLE');
+  assert.equal(edited.supplier, 'acme parts');
 });

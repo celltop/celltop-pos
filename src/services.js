@@ -368,40 +368,21 @@ function saveItem(data, id = null, actor) {
     if (k === 'sku') return (data[k] ? String(data[k]) : null);
     if (k === 'battery_pct') return (data[k] === '' || data[k] == null ? null : Math.round(Number(data[k]) || 0));
     if (k === 'grade') return String(data[k] || '').toUpperCase();
+    // Filing fields are stored trimmed (the model as a clean comma
+    // list) — whitespace only, never a spelling change.
+    if (['category', 'subcategory', 'supplier'].includes(k)) return String(data[k] ?? '').trim();
+    if (k === 'model') return String(data[k] ?? '').split(',').map((t) => t.trim()).filter(Boolean).join(',');
     return String(data[k] ?? '');
   };
-  // Anti-mess guard (2026-12-15, extended 2026-12-21): a category,
-  // subcategory or supplier can still be created by typing it, but when
-  // the value already exists — trimmed and compared case-insensitively
-  // — the existing spelling is reused instead of filing a near-duplicate
-  // next to it ('APPLE' can never be filed next to 'Apple'). The
-  // subcategory is matched inside its category, the context the till
-  // files it under. The guard runs on edits too and covers the
-  // supplier; on an edit the item's own row is excluded, so a spelling
-  // only this item carries is never rewritten under it.
-  const reuseSpelling = (value, rows) => {
-    const v = String(value || '').trim();
-    if (!v) return v;
-    return rows.map((r) => String(r.v || '').trim()).find((x) => x && x.toLowerCase() === v.toLowerCase()) || v;
-  };
-  const canonicalize = (d, selfId) => {
-    const notSelf = selfId ? ' AND id != ?' : '';
-    const selfParams = selfId ? [selfId] : [];
-    if ('category' in d) {
-      d.category = reuseSpelling(d.category, all(`SELECT DISTINCT category AS v FROM items WHERE active = 1${notSelf}`, ...selfParams));
-    }
-    if ('subcategory' in d) {
-      const cat = 'category' in d ? String(d.category || '').trim() : (selfId ? String(get('SELECT category FROM items WHERE id = ?', selfId)?.category || '').trim() : '');
-      d.subcategory = reuseSpelling(d.subcategory, all(`SELECT DISTINCT subcategory AS v FROM items WHERE active = 1 AND TRIM(category) = ?${notSelf}`, cat, ...selfParams));
-    }
-    if ('supplier' in d) {
-      d.supplier = reuseSpelling(d.supplier, all(`SELECT DISTINCT supplier AS v FROM items WHERE active = 1${notSelf}`, ...selfParams));
-    }
-  };
+  // No spelling guard (removed 2026-12-21, owner): the item form's
+  // Category, Subcategory, Supplier and Models are closed dropdowns
+  // now, so values are picked, not typed, and the server stores what
+  // it is sent. The old case-canonicalization only got in the way —
+  // it froze the messiest existing spelling in place and blocked
+  // deliberate cleanups of the supplier list.
   return tx(() => {
     if (id) {
       if (!get('SELECT 1 FROM items WHERE id = ?', id)) throw notFound('Item');
-      canonicalize(data, id);
       const sets = f.filter((k) => k in data);
       if (sets.length) run(`UPDATE items SET ${sets.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`, ...sets.map(val), id);
       const after = getItem(id);
@@ -430,21 +411,10 @@ function saveItem(data, id = null, actor) {
     // Merged categories (owner, 2026-12-15): 'Cases' and 'Tempered Glass'
     // became the single 'Case/Temper'. An item created under either old
     // name is filed under the merged one, so the split categories can
-    // never grow back from a typed value. Creation only, like the model
-    // guard below: each model token is matched inside its category +
-    // subcategory, the context the till files it under.
+    // never grow back from a typed value. Creation only.
     const CATEGORY_ALIASES = { cases: 'Case/Temper', 'tempered glass': 'Case/Temper' };
     if ('category' in data) {
       data.category = CATEGORY_ALIASES[String(data.category || '').trim().toLowerCase()] || data.category;
-    }
-    canonicalize(data, null);
-    if ('model' in data && data.model) {
-      const known = all('SELECT model FROM items WHERE active = 1 AND TRIM(category) = ? AND TRIM(subcategory) = ?', String(data.category || '').trim(), String(data.subcategory || '').trim())
-        .flatMap((r) => String(r.model || '').split(',').map((t) => t.trim()).filter(Boolean));
-      data.model = String(data.model).split(',').map((t) => {
-        const v = t.trim();
-        return known.find((x) => x.toLowerCase() === v.toLowerCase()) || v;
-      }).filter(Boolean).join(',');
     }
     const r = run(`INSERT INTO items (${f.join(',')}) VALUES (${f.map(() => '?').join(',')})`, ...f.map(val));
     const newId = Number(r.lastInsertRowid);

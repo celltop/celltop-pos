@@ -6,9 +6,10 @@
 //  1. An item CREATED under either old name (any case) is filed under
 //     'Case/Temper', so the split categories can never grow back; an
 //     item created under 'Case/Temper' keeps it.
-//  2. The creation guard works inside the merged context: a model or
-//     subcategory typed with a different case under an old category
-//     name reuses the spelling already filed under 'Case/Temper'.
+//  2. Inside the merged context the alias is the only rewrite left
+//     (the spelling guard was removed 2026-12-21): a subcategory or
+//     model typed with a different case under an old category name is
+//     filed under 'Case/Temper' but keeps its submitted spelling.
 //  3. The Daily table does not move: a 'Case/Temper' sale lands in
 //     Accessories, exactly where 'Cases' and 'Tempered Glass' landed.
 // These tests fail without the change: creations keep 'Cases' /
@@ -80,21 +81,22 @@ test('creation under an old name files under Case/Temper', async () => {
   assert.equal(other.category, 'Accessories');
 });
 
-test('the guard reuses spellings inside the merged context', async () => {
+test('inside the merged context only the alias rewrites: spellings are stored as submitted', async () => {
   const mk = async (body) => {
     const r = await call('POST', '/api/items', body);
     assert.equal(r.status, 200, JSON.stringify(r.body));
     return r.body;
   };
   const first = await mk({ name: 'Merge S24 glass', category: 'Case/Temper', subcategory: 'Samsung', model: 's24', kind: 'product', price: 15, stock: 3 });
-  assert.equal(first.model, 's24'); // nothing existed yet: kept as typed
+  assert.equal(first.model, 's24'); // kept as typed
   // Created under the OLD category name, with case variants of the
-  // subcategory and model: the alias files it under 'Case/Temper'
-  // first, so the guard finds the values already living there.
+  // subcategory and model: the alias files it under 'Case/Temper',
+  // and the other two values are stored exactly as submitted — no
+  // spelling guard reuses the ones already living there.
   const variant = await mk({ name: 'Merge S24 case', category: 'Cases', subcategory: 'SAMSUNG', model: 'S24', kind: 'product', price: 20, stock: 3 });
   assert.equal(variant.category, 'Case/Temper');
-  assert.equal(variant.subcategory, 'Samsung');
-  assert.equal(variant.model, 's24');
+  assert.equal(variant.subcategory, 'SAMSUNG');
+  assert.equal(variant.model, 'S24');
 });
 
 test('daily buckets: Case/Temper sales land in Accessories, like the old two', async () => {
