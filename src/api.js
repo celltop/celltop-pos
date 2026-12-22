@@ -84,6 +84,13 @@ add('POST', '/items/import', 'manager', (c) => S.importItems(c.body.items, c.use
 add('POST', '/items/import-order', 'manager', (c) => S.importSupplierOrder(c.body, c.user));
 add('GET', '/items/orders', 'tech', (c) => S.listSupplierOrders({ q: c.query.q || '' }));
 add('GET', '/items/orders/detail', 'tech', (c) => S.getSupplierOrder(c.query.ref || ''));
+// Reception (Supplier orders → New reception): any signed-in role
+// can receive a delivery and record it under the typed invoice number.
+// Creating a product the inventory does not know yet is part of
+// receiving, so it has its own create-only route — it takes no item
+// id, so it can never edit an existing item (editing stays manager).
+add('POST', '/items/receive-invoice', 'tech', (c) => S.receiveSupplierInvoice(c.body, c.user));
+add('POST', '/items/receive-create', 'tech', (c) => S.saveItem(c.body, null, c.user));
 add('GET', '/items-to-create', 'tech', (c) => S.listPendingItems());
 add('POST', '/items-to-create/:id/create', 'manager', (c) => S.createItemFromPending({ ...c.body, pending_id: c.id }, c.user));
 add('DELETE', '/items-to-create/:id', 'manager', (c) => S.dismissPendingItem(c.id));

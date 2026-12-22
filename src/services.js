@@ -634,6 +634,59 @@ function importSupplierOrder({ order_number = '', supplier = '', lines } = {}, a
     return { order_number: String(order_number || '').trim(), received, skipped };
   });
 }
+// The ref a manually received invoice files under: the same shape the
+// PDF import uses (MS-<number> / MK-<number>) for the two suppliers it
+// knows, the supplier's own name for everyone else (Wplus-<number>).
+// One shape for both paths is what lets the double-receipt guard and
+// the order list treat a hand-received invoice and an imported order
+// as the same order.
+function invoiceRef(supplier, invoiceNumber) {
+  const s = String(supplier || '').trim();
+  const low = s.toLowerCase();
+  const tag = low === 'mobilesentrix' ? 'MS' : (low === 'mk' || low === 'mk mobile') ? 'MK' : s;
+  return `${tag}-${invoiceNumber}`;
+}
+// Manual receiving (the "Reception" page off the Supplier orders
+// page): the shop picks the supplier, types the invoice number, then
+// scans or searches each product on the delivery and sets the quantity
+// and the unit cost it was bought at. Recording is the import's own
+// path — one 'Received' stock move per line under the order ref, the
+// line's cost on the move — so a hand-received invoice is
+// indistinguishable from an imported order in the Supplier orders
+// list, and the import's double-receipt guard covers both paths: a
+// supplier + invoice number that already received stock is refused,
+// whichever way it came in. Unlike the import, every line names its
+// product by id — an unknown product is created first (the window
+// does that), never skipped or parked in "Items to create".
+function receiveSupplierInvoice({ supplier = '', invoice_number = '', lines } = {}, actor) {
+  const sup = String(supplier || '').trim();
+  if (!sup) throw new AppError('Supplier is required');
+  const n = String(invoice_number || '').trim();
+  if (!n) throw new AppError('Invoice number is required');
+  if (!Array.isArray(lines) || !lines.length) throw new AppError('Add at least one product to the invoice');
+  const ref = invoiceRef(sup, n);
+  return tx(() => {
+    // Same guard as the PDF import, keyed on the same ref: a numbered
+    // invoice that already put stock in must never be received twice.
+    const prior = get(`SELECT COUNT(*) AS lines_received, MIN(created_at) AS first_received FROM stock_moves WHERE reason = 'Received' AND ref = ?`, ref);
+    if (prior && prior.lines_received > 0) {
+      throw new AppError(`Invoice ${ref} was already received on ${prior.first_received} (${prior.lines_received} line${prior.lines_received === 1 ? '' : 's'} received). Receive refused — nothing was added to stock.`);
+    }
+    const received = [];
+    let total = 0; let costKnown = true;
+    for (const line of lines) {
+      const item = get('SELECT * FROM items WHERE id = ?', Number(line.item_id));
+      if (!item || !item.active) throw new AppError('A product on this invoice no longer exists — take its line off and try again');
+      if (item.kind === 'device' || item.kind === 'service') throw new AppError(`"${item.name}" is a ${item.kind} — devices and services never take received stock`);
+      const qty = posQty(line.qty);
+      const cost = lineCost(line);
+      if (cost === null) costKnown = false; else total += qty * cost;
+      const after = adjustStock({ item_id: item.id, qty, reason: 'Received', ref, cost }, actor);
+      received.push({ item_id: item.id, name: item.name, qty, stock_after: after.stock });
+    }
+    return { ref, supplier: supplierOfRef(ref) || sup, invoice_number: n, received, total_cost: costKnown ? money(total) : null };
+  });
+}
 // Supplier orders, rebuilt from what an import leaves behind: every
 // received line is a 'Received' stock move sharing the order ref
 // (MS-<number> / MK-<number>), and every line that matched no product
@@ -646,7 +699,12 @@ function importSupplierOrder({ order_number = '', supplier = '', lines } = {}, a
 function supplierOfRef(ref) {
   if (/^MS-/.test(ref) || ref === 'MobileSentrix order') return 'MobileSentrix';
   if (/^MK-/.test(ref) || ref === 'MK Mobile invoice') return 'MK Mobile';
-  return '';
+  // A manually received invoice files under its supplier's own name
+  // (Wplus-<number>, Amazon-<number>): the name before the first dash
+  // is the supplier. A ref starting with a digit is a bare number or
+  // a date someone typed as a reference — not a supplier.
+  const m = /^([A-Za-z][^-]*)-/.exec(ref);
+  return m ? m[1].trim() : '';
 }
 function listSupplierOrders({ q = '' } = {}) {
   const needle = String(q || '').trim().toLowerCase();
@@ -1982,7 +2040,7 @@ function dashboard() {
 }
 
 module.exports = {
-  friendlyError, importItems, importSupplierOrder, listSupplierOrders, getSupplierOrder, listPendingItems, dismissPendingItem, createItemFromPending, cleanPendingName,
+  friendlyError, importItems, importSupplierOrder, receiveSupplierInvoice, listSupplierOrders, getSupplierOrder, listPendingItems, dismissPendingItem, createItemFromPending, cleanPendingName,
   AppError, getSettings, updateSettings, getTaxes, DEFAULT_SETTINGS, audit,
   searchCustomers, getCustomer, saveCustomer, addStoreCredit,
   searchItems, getItem, saveItem, deleteItem, adjustStock, setItemOnOrder, stockCount, addSerials,

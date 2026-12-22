@@ -63,7 +63,10 @@ function extractBlockArrow(src, name) {
   return src.slice(start, end + 1); // trailing ';'
 }
 
-const posJs = extractFunction(js, 'pagePOS');
+// The picker's pure helpers live at module level right after pagePOS
+// (shared with the Reception page's Browse mode); read the same slice
+// the other POS source tests use.
+const posJs = js.slice(js.indexOf('async function pagePOS'), js.indexOf('// ------------------------------------------------------------------ invoices'));
 const { posModels, filterPosItems } = new Function(
   extractStatement(posJs, 'itemModels') + '\n' + extractStatement(posJs, 'genValue') + '\n'
   + extractStatement(posJs, 'modelCompare') + '\n'
