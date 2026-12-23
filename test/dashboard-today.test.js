@@ -139,6 +139,37 @@ test("dashboard Today card: payments by method, sold lines with tax, deposits, t
   for (const p of d1.today_payments) assert.deepEqual(Object.keys(p).sort(), ['amount', 'method'], 'payment rows are method + amount only');
 });
 
+test('dashboard Today detail: a balance paid today on an older invoice gets its own row', async () => {
+  const d0 = (await call('GET', '/api/dashboard')).body;
+  const today = d0.today;
+  const y = new Date(Date.parse(today + 'T12:00:00Z') - 864e5).toISOString().slice(0, 10);
+  // Invoice backdated to yesterday, partly paid with it (stamped
+  // yesterday); the rest of the balance is paid today.
+  const inv = (await call('POST', '/api/invoices', {
+    date: y,
+    lines: [{ description: `Dash old ${RUN}`, unit_price: 40, qty: 1, taxable: 0 }],
+    payments: [{ method: 'cash', amount: 15 }],
+  })).body;
+  assert.equal(inv.total, 40, JSON.stringify(inv));
+  assert.equal((await call('POST', `/api/invoices/${inv.id}/payments`, { method: 'cash', amount: 25 })).status, 200);
+
+  const d1 = (await call('GET', '/api/dashboard')).body;
+  const bal = d1.today_entries.find((e) => e.type === 'balance' && e.invoice_number === inv.number);
+  assert.ok(bal, 'balance row names the older invoice');
+  assert.deepEqual([bal.amount, bal.total], [25, 25], 'balance row carries the payment amount');
+  // The older invoice's sold line stays on its own day, not today's.
+  assert.ok(!d1.today_entries.some((e) => e.description === `Dash old ${RUN}`), 'old invoice line is not in today detail');
+  // The $25 is inside today's cash, like any money received today.
+  assert.equal(r2(methodAmount(d1.today_payments, 'cash') - methodAmount(d0.today_payments, 'cash')), 25, 'cash delta = the balance payment');
+  // A payment on an invoice created today produces no balance row.
+  const invT = (await call('POST', '/api/invoices', {
+    lines: [{ description: `Dash same-day ${RUN}`, unit_price: 10, qty: 1, taxable: 0 }],
+  })).body;
+  assert.equal((await call('POST', `/api/invoices/${invT.id}/payments`, { method: 'cash', amount: 10 })).status, 200);
+  const d2 = (await call('GET', '/api/dashboard')).body;
+  assert.ok(!d2.today_entries.some((e) => e.type === 'balance' && e.invoice_number === invT.number), 'same-day invoice payment has no balance row');
+});
+
 test('dashboard page: Today card is the detail table only; payments by method moved to the right column', async () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
   const dash = src.slice(src.indexOf('async function pageDashboard'), src.indexOf('function ticketTable'));

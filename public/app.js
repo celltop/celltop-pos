@@ -456,6 +456,8 @@ async function pageDashboard(el) {
       <div class="card"><h2>Today</h2>
         ${x.today_entries.length ? `<div class="table-wrap"><table class="today-detail"><tr><th>Time</th><th>Description</th><th class="right">Amount</th><th class="right">Total</th></tr>${x.today_entries.map((e) => e.type === 'deposit'
           ? `<tr><td>${esc(e.time)}</td><td>Deposit${e.ticket_number ? ` — ${esc(e.ticket_number)}` : ''}</td><td class="right">—</td><td class="right">${money(e.total)}</td></tr>`
+          : e.type === 'balance'
+          ? `<tr><td>${esc(e.time)}</td><td>Balance${e.invoice_number ? ` — ${esc(e.invoice_number)}` : ''}</td><td class="right">—</td><td class="right">${money(e.total)}</td></tr>`
           : `<tr><td>${esc(e.time)}</td><td>${esc(e.description)}${e.qty > 1 ? ` <span class="muted">× ${esc(String(e.qty))}</span>` : ''}</td><td class="right">${money(e.amount)}</td><td class="right">${money(e.total)}</td></tr>`).join('')}</table></div>` : '<div class="muted">Nothing sold yet today.</div>'}
       </div>
       <div class="card"><h2>Open repairs</h2>${ticketTable(x.recent)}<div style="margin-top:8px"><a href="#/tickets">All tickets →</a></div></div>

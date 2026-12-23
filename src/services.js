@@ -2000,10 +2000,11 @@ function invoiceLineEntries(inv, lines) {
 // The day's money for the dashboard's main card: the same figures the
 // Reports show (payments by method over the received union, tax
 // collected from the day's invoices split by tax name), plus the detail
-// of what was sold — every line of the day's non-void invoices and the
-// day's deposits not yet applied, in time order. Deliberately no cost
-// of goods, no outstanding balances and no profit: the Daily keeps
-// those, admin only.
+// of what was sold — every line of the day's non-void invoices, the
+// day's deposits not yet applied and the day's balance payments on
+// older invoices, in time order. Deliberately no cost of goods, no
+// outstanding balances and no profit: the Daily keeps those, admin
+// only.
 function todayMoneyDetail(today) {
   const day = localDay;
   const payments_by_method = all(`SELECT method, ROUND(SUM(amount),2) AS amount FROM (${RECEIVED_SQL})
@@ -2035,6 +2036,22 @@ function todayMoneyDetail(today) {
     entries.push({
       type: 'deposit', at: d.created_at, time: localTimeOfTs(d.created_at), description: 'Deposit',
       ticket_number: d.ticket_number, qty: 1, amount: money(d.amount), total: money(d.amount),
+    });
+  }
+  // Balance payments taken today on an invoice from an earlier day: the
+  // money counts in today's payments by method, but the invoice's lines
+  // belong to its own day — without a row of its own the payment is
+  // invisible in the detail and reads as lost (owner, 2026-12-22, the
+  // $50 balance on INV-1068). Deposit-backed payments are excluded:
+  // they keep the deposit's date and already surface as Deposit rows.
+  const balances = all(`SELECT p.amount, p.created_at, i.number AS invoice_number FROM payments p
+    JOIN invoices i ON i.id = p.invoice_id
+    WHERE i.status <> 'void' AND p.deposit_id IS NULL AND ${day('p.created_at')} = ? AND ${day('i.created_at')} <> ?
+    ORDER BY p.created_at, p.id`, today, today);
+  for (const b of balances) {
+    entries.push({
+      type: 'balance', at: b.created_at, time: localTimeOfTs(b.created_at), description: 'Balance',
+      invoice_number: b.invoice_number, qty: 1, amount: money(b.amount), total: money(b.amount),
     });
   }
   return {
