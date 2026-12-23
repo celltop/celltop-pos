@@ -382,7 +382,7 @@ function renderLogin(name) {
 const NAV = [
   ['#/dashboard', 'Dashboard', 'tech'], ['#/tickets', 'Tickets', 'tech'], ['#/pos', 'Point of Sale', 'tech'], ['#/customers', 'Customers', 'tech'],
   ['#/invoices', 'Invoices', 'tech'], ['#/appointments', 'Appointments', 'tech'], ['#/inventory', 'Inventory', 'tech'],
-  ['#/prices', 'Repair Prices', 'tech'], ['#/purchase-orders', 'Purchase Orders', 'manager'], ['#/reports', 'Reports', 'admin'], ['#/daily', 'Daily', 'admin'], ['#/settings', 'Settings', 'admin'],
+  ['#/prices', 'Repair Prices', 'tech'], ['#/purchase-orders', 'Purchase Orders', 'manager'], ['#/reports', 'Reports', 'manager'], ['#/daily', 'Daily', 'manager'], ['#/settings', 'Settings', 'admin'],
 ];
 const ROUTES = [
   // The Point of Sale is the home screen (owner, 2026-12-15): the
@@ -423,7 +423,7 @@ async function route() {
   // The after-print return to the till is armed only for the invoice
   // a sale just created; going anywhere else first disarms it.
   if (!/^\/invoices\/\d+$/.test(path)) posReturnAfterPrint = false;
-  const need = [[/^\/settings/, 'admin'], [/^\/reports/, 'admin'], [/^\/daily/, 'admin'], [/^\/purchase-orders/, 'manager']].find(([re]) => re.test(path))?.[1];
+  const need = [[/^\/settings/, 'admin'], [/^\/reports/, 'manager'], [/^\/daily/, 'manager'], [/^\/purchase-orders/, 'manager']].find(([re]) => re.test(path))?.[1];
   const main = shell();
   $('#side').classList.remove('open');
   $$('.side nav a').forEach((a) => a.classList.toggle('on', a.getAttribute('href') === '#' + (path === '/' ? '/pos' : (path.match(/^\/[\w-]*/)?.[0] || '/'))));
@@ -2944,7 +2944,7 @@ async function pageReports(el) {
 
 // Daily: the owner's month sheet, filled in by the POS. One row per day:
 // money received by method, card fees (2.3% of credit + 10c per debit), and the day's
-// total split by sale type. Admin only, like Reports — the owner's numbers.
+// total split by sale type. Manager and up, like Reports — the owner's numbers.
 async function pageDaily(el) {
   const q = new URLSearchParams(location.hash.split('?')[1] || '');
   const r = await GET('/daily?' + q);
@@ -2995,7 +2995,7 @@ async function pageSettings(el, tab = 'store') {
   if (tab === 'users') {
     const users = await GET('/users');
     t.innerHTML = `<div class="card"><div class="row" style="justify-content:space-between"><h2>Team</h2><button class="btn primary" id="nu">+ Add user</button></div><table><tr><th>Name</th><th>Email</th><th>Role</th><th class="right">Commission</th><th>Status</th><th></th></tr>${users.map((u) => `<tr><td>${esc(u.name)}</td><td>${esc(u.email)}</td><td>${esc(u.role)}</td><td class="right">${u.commission_rate ? u.commission_rate + '%' : '—'}</td><td>${u.active ? '<span class="pill ok">active</span>' : '<span class="pill">disabled</span>'}</td><td class="right"><button class="btn sm" data-u="${u.id}">Edit</button></td></tr>`).join('')}</table>
-      <p class="small muted">Roles: <b>tech</b> – tickets, customers, POS · <b>manager</b> – plus inventory, purchasing, voids · <b>admin</b> – plus reports, Daily, settings, users, API keys. No per-seat limits.</p></div>`;
+      <p class="small muted">Roles: <b>tech</b> – tickets, customers, POS · <b>manager</b> – plus inventory, purchasing, voids, reports, Daily · <b>admin</b> – plus settings, users, API keys. No per-seat limits.</p></div>`;
     const edit = (u) => { const m = modal(`<h2>${u ? 'Edit' : 'Add'} user</h2><form id="uf">${field('Name', inp('name', u?.name, 'required autofocus'))}${field('Email', inp('email', u?.email, 'type="email" required'))}${field('Role', sel('role', ['tech', 'manager', 'admin'], u?.role || 'tech'))}${field(`Commission % (of ${S.commission_basis === 'revenue' ? 'revenue' : 'profit'} on their repairs)`, inp('commission_rate', u?.commission_rate || 0, 'type="number" min="0" max="100" step="0.5"'))}${field(u ? 'New password (leave blank to keep)' : 'Password (8+ characters)', inp('password', '', `type="password" ${u ? '' : 'required minlength="8"'}`))}${u ? `<label class="check" style="margin-bottom:12px"><input type="checkbox" name="active" ${u.active ? 'checked' : ''}> Active</label>` : ''}<button class="btn primary">Save</button></form>`);
       $('#uf', m).onsubmit = act(async (e) => { const f = form(e.target); if (!f.password) delete f.password; u ? await PUT('/users/' + u.id, f) : await POST('/users', f); closeModal(); pageSettings(el, 'users'); }); };
     $('#nu').onclick = () => edit(null); $$('[data-u]', t).forEach((b) => (b.onclick = () => edit(users.find((u) => u.id == b.dataset.u))));
