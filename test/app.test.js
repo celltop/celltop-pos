@@ -75,6 +75,20 @@ test('setup, tickets, inventory, invoices, MCP', async (t) => {
     assert.equal((await call('GET', `/api/items/${part.id}`)).body.stock, 2);
   });
 
+  await t.test('sale and void stock moves carry their invoice id, so the item page can link to the invoice', async () => {
+    const inv = (await call('POST', '/api/invoices', { lines: [{ item_id: part.id, qty: 1 }] })).body;
+    let detail = (await call('GET', `/api/items/${part.id}`)).body;
+    const sale = detail.moves.find((m) => m.reason === 'Sale' && m.ref === inv.number);
+    assert.ok(sale, 'sale move found');
+    assert.equal(sale.invoice_id, inv.id);
+    await call('POST', `/api/invoices/${inv.id}/void`);
+    detail = (await call('GET', `/api/items/${part.id}`)).body;
+    const vd = detail.moves.find((m) => m.reason === 'Void' && m.ref === inv.number);
+    assert.ok(vd, 'void move found');
+    assert.equal(vd.invoice_id, inv.id);
+    assert.ok(detail.moves.filter((m) => m.reason !== 'Sale' && m.reason !== 'Void').every((m) => !m.invoice_id), 'other moves carry no invoice id');
+  });
+
   await t.test('purchase order receive adds stock', async () => {
     const po = (await call('POST', '/api/purchase-orders', { supplier: 'Parts4Cells', lines: [{ item_id: part.id, qty: 5 }] })).body;
     const rec = (await call('POST', `/api/purchase-orders/${po.id}/receive`, {})).body;

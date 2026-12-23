@@ -334,7 +334,9 @@ function searchItems({ q = '', kind = '', category = '', supplier = '', low = fa
 function getItem(id) {
   const i = get('SELECT * FROM items WHERE id = ?', id);
   if (!i) throw notFound('Item');
-  i.moves = all('SELECT * FROM stock_moves WHERE item_id = ? ORDER BY id DESC LIMIT 50', id);
+  i.moves = all(`SELECT sm.*, inv.id AS invoice_id FROM stock_moves sm
+    LEFT JOIN invoices inv ON inv.number = sm.ref AND sm.reason IN ('Sale', 'Void')
+    WHERE sm.item_id = ? ORDER BY sm.id DESC LIMIT 50`, id);
   i.serials = all("SELECT * FROM serials WHERE item_id = ? ORDER BY id DESC LIMIT 200", id);
   return i;
 }
