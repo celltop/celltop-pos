@@ -87,6 +87,18 @@ test('setup, tickets, inventory, invoices, MCP', async (t) => {
     assert.ok(vd, 'void move found');
     assert.equal(vd.invoice_id, inv.id);
     assert.ok(detail.moves.filter((m) => m.reason !== 'Sale' && m.reason !== 'Void').every((m) => !m.invoice_id), 'other moves carry no invoice id');
+    assert.ok(detail.moves.filter((m) => m.reason === 'Sale' || m.reason === 'Void').every((m) => !m.ticket_id), 'sale and void moves carry no ticket id');
+  });
+
+  await t.test('used-in-repair stock moves carry their ticket id, so the item page can link to the ticket', async () => {
+    const lp = (await call('POST', '/api/items', { name: 'Link Test Part', kind: 'part', category: 'Parts', cost: 10, price: 20, stock: 2 })).body;
+    const tk3 = (await call('POST', '/api/tickets', { customer_id: cust.id, brand: 'Apple', model: 'iPhone 12', issue: 'screen' })).body;
+    await call('POST', `/api/tickets/${tk3.id}/items`, { item_id: lp.id });
+    const detail = (await call('GET', `/api/items/${lp.id}`)).body;
+    const used = detail.moves.find((m) => m.reason === 'Used in repair' && m.ref === tk3.number);
+    assert.ok(used, 'used-in-repair move found');
+    assert.equal(used.ticket_id, tk3.id);
+    assert.ok(!used.invoice_id, 'used-in-repair move carries no invoice id');
   });
 
   await t.test('purchase order receive adds stock', async () => {
