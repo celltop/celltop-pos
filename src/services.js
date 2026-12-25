@@ -785,6 +785,104 @@ function getSupplierOrder(ref) {
     cost_complete: received.length > 0 && known.length === received.length,
   };
 }
+// Phone orders (owner, 2026-12-24): phones, laptops and watches bought
+// online (Best Buy, 2nd Turn), one row per physical unit, from purchase
+// to stock-in. The POS cannot read Best Buy or Gmail itself, so rows
+// arrive through the import API (manager: the shop's assistant feeds
+// it) and wait here as 'en_route'. The page itself is admin-only.
+// Only phones, laptops and watches belong here — games, accessories
+// and everything else are filtered out at import, never stored.
+// "Add to stock" turns a row into the real thing in Inventory: a phone
+// or watch becomes a device (IMEI/serial typed from the unit in hand,
+// battery %, the order's before-tax price as cost, exactly one stock
+// movement through the usual device creation); a laptop becomes an
+// ordinary product — laptops never carry a serial in this shop.
+const PHONE_ORDER_SOURCES = ['bestbuy', '2ndturn'];
+const PHONE_ORDER_CATEGORIES = ['phone', 'laptop', 'watch'];
+function listPhoneOrders() {
+  return all('SELECT * FROM phone_orders ORDER BY purchase_date DESC, id');
+}
+function importPhoneOrders({ rows } = {}, actor) {
+  if (!Array.isArray(rows) || !rows.length) throw new AppError('rows must be a non-empty list');
+  let inserted = 0; let skipped = 0; let filtered = 0;
+  tx(() => {
+    for (const row of rows) {
+      const source = String(row.source || '').trim().toLowerCase();
+      if (!PHONE_ORDER_SOURCES.includes(source)) throw new AppError(`Unknown phone order source "${row.source}" — use bestbuy or 2ndturn`);
+      const category = String(row.category || 'phone').trim().toLowerCase();
+      // The filter: phones, laptops and watches only. A game, a case
+      // or any other extra on the same order never becomes a row.
+      if (!PHONE_ORDER_CATEGORIES.includes(category)) { filtered++; continue; }
+      const order_ref = String(row.order_ref || '').trim();
+      const model = String(row.model || '').trim();
+      if (!order_ref || !model) throw new AppError('Each phone order row needs an order reference and a model');
+      const units = Math.max(1, Math.min(int(row.units, 1), 100));
+      for (let seq = 1; seq <= units; seq++) {
+        const r = run(`INSERT OR IGNORE INTO phone_orders (source, order_ref, category, model, storage, color, purchase_date, tracking, price_before_tax, note, unit_seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          source, order_ref, category, model, String(row.storage || '').trim(), String(row.color || '').trim(),
+          dateOnly(row.purchase_date), String(row.tracking || '').trim(), money(num(row.price_before_tax)),
+          row.note ? String(row.note) : null, seq);
+        if (r.changes) inserted++; else skipped++;
+      }
+    }
+  });
+  audit(actor?.name, 'phone_orders.import', `${inserted} added, ${skipped} already there, ${filtered} filtered out`);
+  return { inserted, skipped, filtered };
+}
+// The brand a device is filed under, from the order's model name —
+// the same filing the New device form produces ("Apple iPhone 13",
+// "Samsung Galaxy S23", "Google Pixel 8", "Apple Watch Series 10").
+function phoneOrderBrand(model) {
+  const m = String(model || '').trim();
+  if (/^iphone/i.test(m)) return { brand: 'Apple', model: m };
+  if (/^galaxy/i.test(m)) return { brand: 'Samsung', model: m };
+  if (/^pixel/i.test(m)) return { brand: 'Google', model: m };
+  if (/^watch/i.test(m)) return { brand: 'Apple', model: m };
+  return { brand: m.split(/\s+/)[0] || '', model: m };
+}
+function addPhoneOrderToStock(id, { imei = '', battery_pct = null, grade = 'A' } = {}, actor) {
+  const row = get('SELECT * FROM phone_orders WHERE id = ?', id);
+  if (!row) throw notFound('Phone order');
+  if (row.status === 'en_stock') throw new AppError('This unit is already in stock');
+  const supplier = row.source === 'bestbuy' ? 'Best Buy' : '2nd Turn';
+  return tx(() => {
+    let item;
+    if (row.category === 'laptop') {
+      // Laptops are ordinary products in this shop: specs in the
+      // name, no serial, no low-stock alert. One unit, cost from the
+      // order, stock-in through the usual creation (one move).
+      const name = [row.model, row.storage].filter(Boolean).join(' · ');
+      item = saveItem({ kind: 'part', name, category: 'Laptop', model: row.model, cost: row.price_before_tax, price: 0, supplier, no_low_stock_alert: 1, stock: 1 }, null, actor);
+    } else {
+      const serial = String(imei || '').trim();
+      if (!serial) throw new AppError('IMEI is required');
+      const { brand, model } = phoneOrderBrand(row.model);
+      item = saveItem({
+        kind: 'device', brand, model, category: 'Phones', serial,
+        grade: String(grade || 'A').toUpperCase(),
+        battery_pct: (battery_pct === '' || battery_pct === null || battery_pct === undefined) ? null : battery_pct,
+        storage: row.storage, color: row.color, cost: row.price_before_tax, price: 0, supplier,
+      }, null, actor);
+    }
+    run('UPDATE phone_orders SET status = ?, item_id = ?, received_date = ? WHERE id = ?', 'en_stock', item.id, localToday(), id);
+    audit(actor?.name, 'phone_orders.to_stock', `${row.model} (order ${row.order_ref}) → item ${item.id}`);
+    return { ...get('SELECT * FROM phone_orders WHERE id = ?', id), item };
+  });
+}
+function updatePhoneOrder(id, data = {}) {
+  const row = get('SELECT * FROM phone_orders WHERE id = ?', id);
+  if (!row) throw notFound('Phone order');
+  const sets = [];
+  const vals = [];
+  if ('received_date' in data) {
+    const v = data.received_date ? dateOnly(data.received_date) : null;
+    if (v && !isDate(v)) throw new AppError('Received date must be a date (YYYY-MM-DD)');
+    sets.push('received_date = ?'); vals.push(v);
+  }
+  if ('note' in data) { sets.push('note = ?'); vals.push(data.note ? String(data.note) : null); }
+  if (sets.length) run(`UPDATE phone_orders SET ${sets.join(', ')} WHERE id = ?`, ...vals, id);
+  return get('SELECT * FROM phone_orders WHERE id = ?', id);
+}
 function stockCount({ counts } = {}, actor) {
   if (!Array.isArray(counts)) throw new AppError('counts must be a list of { item_id, counted }');
   // counts: [{item_id, counted}] — sets stock to the physical count and logs the difference
@@ -2089,6 +2187,7 @@ function dashboard() {
 
 module.exports = {
   friendlyError, importItems, importSupplierOrder, receiveSupplierInvoice, saveReceptionItem, listSupplierOrders, getSupplierOrder, listPendingItems, dismissPendingItem, createItemFromPending, cleanPendingName,
+  listPhoneOrders, importPhoneOrders, addPhoneOrderToStock, updatePhoneOrder,
   AppError, getSettings, updateSettings, getTaxes, DEFAULT_SETTINGS, audit,
   searchCustomers, getCustomer, saveCustomer, addStoreCredit,
   searchItems, getItem, saveItem, deleteItem, adjustStock, setItemOnOrder, stockCount, addSerials,

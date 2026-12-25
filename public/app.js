@@ -382,7 +382,7 @@ function renderLogin(name) {
 const NAV = [
   ['#/dashboard', 'Dashboard', 'tech'], ['#/tickets', 'Tickets', 'tech'], ['#/pos', 'Point of Sale', 'tech'], ['#/customers', 'Customers', 'tech'],
   ['#/invoices', 'Invoices', 'tech'], ['#/appointments', 'Appointments', 'tech'], ['#/inventory', 'Inventory', 'tech'],
-  ['#/prices', 'Repair Prices', 'tech'], ['#/purchase-orders', 'Purchase Orders', 'manager'], ['#/reports', 'Reports', 'manager'], ['#/daily', 'Daily', 'manager'], ['#/settings', 'Settings', 'admin'],
+  ['#/prices', 'Repair Prices', 'tech'], ['#/purchase-orders', 'Purchase Orders', 'manager'], ['#/phone-orders', 'Phone Orders', 'admin'], ['#/reports', 'Reports', 'manager'], ['#/daily', 'Daily', 'manager'], ['#/settings', 'Settings', 'admin'],
 ];
 const ROUTES = [
   // The Point of Sale is the home screen (owner, 2026-12-15): the
@@ -392,6 +392,7 @@ const ROUTES = [
   [/^\/customers$/, pageCustomers], [/^\/customers\/(\d+)$/, pageCustomer], [/^\/inventory$/, pageInventory], [/^\/inventory\/(\d+)$/, pageItem],
   [/^\/supplier-orders$/, pageSupplierOrders], [/^\/supplier-orders\/reception$/, pageReception],
   [/^\/prices$/, pagePrices], [/^\/pos$/, pagePOS], [/^\/invoices$/, pageInvoices], [/^\/invoices\/(\d+)$/, pageInvoice],
+  [/^\/phone-orders$/, pagePhoneOrders],
   [/^\/purchase-orders$/, pagePOs], [/^\/purchase-orders\/(\d+)$/, pagePO], [/^\/appointments$/, pageAppointments],
   [/^\/reports$/, pageReports], [/^\/daily$/, pageDaily], [/^\/settings(?:\/(\w+))?$/, pageSettings],
 ];
@@ -423,7 +424,7 @@ async function route() {
   // The after-print return to the till is armed only for the invoice
   // a sale just created; going anywhere else first disarms it.
   if (!/^\/invoices\/\d+$/.test(path)) posReturnAfterPrint = false;
-  const need = [[/^\/settings/, 'admin'], [/^\/reports/, 'manager'], [/^\/daily/, 'manager'], [/^\/purchase-orders/, 'manager']].find(([re]) => re.test(path))?.[1];
+  const need = [[/^\/settings/, 'admin'], [/^\/phone-orders/, 'admin'], [/^\/reports/, 'manager'], [/^\/daily/, 'manager'], [/^\/purchase-orders/, 'manager']].find(([re]) => re.test(path))?.[1];
   const main = shell();
   $('#side').classList.remove('open');
   $$('.side nav a').forEach((a) => a.classList.toggle('on', a.getAttribute('href') === '#' + (path === '/' ? '/pos' : (path.match(/^\/[\w-]*/)?.[0] || '/'))));
@@ -1227,6 +1228,50 @@ async function pageSupplierOrders(el) {
   let t; $('#oq', el).oninput = () => { clearTimeout(t); t = setTimeout(draw, 200); };
   await draw();
   if (pendingOrderRef) { const ref = pendingOrderRef; pendingOrderRef = null; supplierOrderDetail(ref); }
+}
+// Phone orders (admin only, owner 2026-12-24): phones, laptops and
+// watches bought online (Best Buy, 2nd Turn), one row per unit. The
+// POS cannot read those accounts itself — the rows are fed through
+// the import API — so this page is where an order is followed until
+// the unit is in hand, and "Add to stock" is the stock-in: for a
+// phone or a watch the owner types the IMEI and battery off the unit
+// itself (they are on no invoice), for a laptop there is nothing to
+// type — laptops never carry a serial here. The created device or
+// product carries the order's before-tax price as its cost.
+async function pagePhoneOrders(el) {
+  const rows = await GET('/phone-orders');
+  const transit = rows.filter((o) => o.status !== 'en_stock').length;
+  el.innerHTML = pageTop('Phone Orders') + `
+  <div class="card"><p class="small muted" style="margin-top:0">Phones, laptops and watches ordered from Best Buy and 2nd Turn — one row per unit, newest purchase first. ${transit} in transit · ${rows.length - transit} in stock. Prices are before tax. When a unit arrives, “Add to stock” creates it in Inventory at that cost.</p>
+  ${rows.length ? `<div class="table-wrap"><table><tr><th>Model</th><th>Purchase date</th><th>Tracking</th><th class="right">Price before tax</th><th>Received date</th><th>Storage</th><th>Color</th><th></th></tr>
+  ${rows.map((o) => `<tr>
+    <td><b>${esc(o.model)}</b><div class="small muted">${o.source === 'bestbuy' ? 'Best Buy' : '2nd Turn'} · Order ${esc(o.order_ref)}</div>${o.note ? `<div class="small">${esc(o.note)}</div>` : ''}</td>
+    <td>${o.purchase_date ? d(o.purchase_date) : '—'}</td>
+    <td class="mono small">${esc(o.tracking || '—')}</td>
+    <td class="right">${money(o.price_before_tax)}</td>
+    <td><input type="date" data-recv="${o.id}" value="${esc(o.received_date || '')}" aria-label="Received date"></td>
+    <td>${esc(o.storage || '—')}</td>
+    <td>${esc(o.color || '—')}</td>
+    <td class="right">${o.status === 'en_stock' ? `<span class="pill ok">In stock</span>${o.item_id ? ` <a href="#/inventory/${o.item_id}">Item</a>` : ''}` : `<button class="btn sm primary" data-stock="${o.id}">Add to stock</button>`}</td>
+  </tr>`).join('')}</table></div>` : '<div class="empty">No phone orders yet.</div>'}
+  </div>`;
+  el.querySelectorAll('[data-recv]').forEach((inp) => (inp.onchange = act(async () => { await PUT('/phone-orders/' + inp.dataset.recv, { received_date: inp.value || null }); toast('Received date saved'); })));
+  el.querySelectorAll('[data-stock]').forEach((b) => (b.onclick = () => phoneOrderStockModal(el, rows.find((o) => o.id === Number(b.dataset.stock)))));
+}
+function phoneOrderStockModal(el, o) {
+  if (!o) return;
+  const head = `<h2>Add to stock</h2><p class="small muted" style="margin-top:0">${esc(o.model)}${o.storage ? ` · ${esc(o.storage)}` : ''}${o.color ? ` · ${esc(o.color)}` : ''}<br>Cost ${money(o.price_before_tax)} — the price before tax from order ${esc(o.order_ref)}.</p>`;
+  if (o.category === 'laptop') {
+    const m = modal(head + `<p class="small">A laptop is filed as a regular product — no serial, like every laptop in this shop.</p><div class="row"><button class="btn primary" id="po-go">Create in stock</button><button class="btn" data-action="close-modal">Cancel</button></div>`);
+    $('#po-go', m).onclick = act(async () => { const r = await POST(`/phone-orders/${o.id}/add-to-stock`, {}); closeModal(); toast('In stock — ' + r.item.name); pagePhoneOrders(el); });
+    return;
+  }
+  const m = modal(head + `<form id="pof"><div class="grid g2">
+    ${field('IMEI', inp('imei', '', 'required autofocus placeholder="e.g. 352..."'))}
+    ${field('Battery %', inp('battery_pct', '', 'type="number" min="0" max="100" step="1" placeholder="e.g. 95"'))}
+    ${field('Grade', sel('grade', [['A', 'A — excellent'], ['B', 'B — good'], ['C', 'C — acceptable']], 'A'))}
+    </div><p class="small muted">Type the IMEI and the battery from the unit in your hand — they are on no invoice.</p><button class="btn primary">Create in stock</button></form>`);
+  $('#pof', m).onsubmit = act(async (e) => { const f = form(e.target); const r = await POST(`/phone-orders/${o.id}/add-to-stock`, { imei: f.imei, battery_pct: f.battery_pct, grade: f.grade }); closeModal(); toast('In stock — ' + r.item.name); pagePhoneOrders(el); });
 }
 // Reception (manual receiving): a full page, not a modal, because
 // receiving a delivery can pause midway — a product the inventory

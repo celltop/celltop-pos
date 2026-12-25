@@ -104,6 +104,16 @@ add('POST', '/items/:id/on-order', 'manager', (c) => S.setItemOnOrder({ item_id:
 add('POST', '/items/:id/serials', 'manager', (c) => S.addSerials({ item_id: c.id, serials: c.body.serials || [] }, c.user));
 add('POST', '/stock-count', 'manager', (c) => S.stockCount(c.body, c.user));
 
+// Phone orders (owner, 2026-12-24): the page and its actions are the
+// owner's alone (admin) — the purchase prices of his phones are his
+// business. The one exception is the bulk import: it accepts manager
+// because the shop's assistant feeds the table through its API key
+// (manager-level), exactly like the supplier order import above.
+add('GET', '/phone-orders', 'admin', () => S.listPhoneOrders());
+add('POST', '/phone-orders/import', 'manager', (c) => S.importPhoneOrders(c.body, c.user));
+add('POST', '/phone-orders/:id/add-to-stock', 'admin', (c) => S.addPhoneOrderToStock(c.id, c.body, c.user));
+add('PUT', '/phone-orders/:id', 'admin', (c) => S.updatePhoneOrder(c.id, c.body));
+
 add('GET', '/prices', 'tech', (c) => S.listPrices(c.query));
 add('POST', '/prices', 'manager', (c) => S.savePrice(c.body));
 add('PUT', '/prices/:id', 'manager', (c) => S.savePrice(c.body, c.id));

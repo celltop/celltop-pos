@@ -222,6 +222,24 @@ const MIGRATIONS = [
     id INTEGER PRIMARY KEY, brand TEXT NOT NULL, name TEXT NOT NULL,
     created_at TEXT DEFAULT CURRENT_TIMESTAMP);
   `,
+  // Phone orders (owner, 2026-12-24): phones bought online (Best Buy,
+  // 2nd Turn) tracked from purchase to stock-in, one row per physical
+  // unit. The POS cannot read Best Buy or Gmail itself, so rows land
+  // here through the import API; "Add to stock" on the page turns a
+  // row into a real device (IMEI typed from the phone in hand) and
+  // links it back through item_id. The unique key is the dedup guard:
+  // re-importing the same order inserts nothing twice. unit_seq
+  // distinguishes the units of a multi-unit order line.
+  `
+  CREATE TABLE phone_orders (
+    id INTEGER PRIMARY KEY, source TEXT NOT NULL DEFAULT '', order_ref TEXT NOT NULL DEFAULT '',
+    category TEXT NOT NULL DEFAULT 'phone',
+    model TEXT NOT NULL DEFAULT '', storage TEXT NOT NULL DEFAULT '', color TEXT NOT NULL DEFAULT '',
+    purchase_date TEXT DEFAULT '', tracking TEXT NOT NULL DEFAULT '', price_before_tax REAL NOT NULL DEFAULT 0,
+    received_date TEXT, status TEXT NOT NULL DEFAULT 'en_route', item_id INTEGER, note TEXT,
+    unit_seq INTEGER NOT NULL DEFAULT 1, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+  CREATE UNIQUE INDEX idx_phone_orders_unit ON phone_orders(source, order_ref, model, storage, color, unit_seq);
+  `,
 ];
 
 function migrate() {
