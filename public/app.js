@@ -1229,6 +1229,15 @@ async function pageSupplierOrders(el) {
   await draw();
   if (pendingOrderRef) { const ref = pendingOrderRef; pendingOrderRef = null; supplierOrderDetail(ref); }
 }
+// Tracking numbers arrive comma-separated (one order can ship in
+// several parcels — six Purolator numbers on one Best Buy order).
+// Show them stacked, one per line, each linking to the Purolator
+// tracker: side by side they stretch the row off the screen.
+function trackingLinks(tracking) {
+  const pins = String(tracking || '').split(',').map((s) => s.trim()).filter(Boolean);
+  if (!pins.length) return '—';
+  return pins.map((pin) => `<a class="track-link" href="https://www.purolator.com/en/shipping/tracker?pins=${encodeURIComponent(pin)}" target="_blank" rel="noopener">${esc(pin)}</a>`).join('');
+}
 // Phone orders (admin only, owner 2026-12-24): phones, laptops and
 // watches bought online (Best Buy, 2nd Turn), one row per unit. The
 // POS cannot read those accounts itself — the rows are fed through
@@ -1247,7 +1256,7 @@ async function pagePhoneOrders(el) {
   ${rows.map((o) => `<tr>
     <td><b>${esc(o.model)}</b><div class="small muted">${o.source === 'bestbuy' ? 'Best Buy' : '2nd Turn'} · Order ${esc(o.order_ref)}</div>${o.note ? `<div class="small">${esc(o.note)}</div>` : ''}</td>
     <td>${o.purchase_date ? d(o.purchase_date) : '—'}</td>
-    <td class="mono small">${esc(o.tracking || '—')}</td>
+    <td class="mono small">${trackingLinks(o.tracking)}</td>
     <td class="right">${money(o.price_before_tax)}</td>
     <td><input type="date" data-recv="${o.id}" value="${esc(o.received_date || '')}" aria-label="Received date"></td>
     <td>${esc(o.storage || '—')}</td>

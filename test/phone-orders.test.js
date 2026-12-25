@@ -197,6 +197,41 @@ test('the received date stays editable by hand, admin only', async () => {
   assert.equal(r.body.received_date, null, 'the date can be cleared again');
 });
 
+// The tracking cell is client-side only, so this test pulls the
+// trackingLinks renderer out of public/app.js and runs it with a
+// stubbed esc, like the receipt80 test in app.test.js. It fails
+// without the change: the cell used to print the raw comma-joined
+// string on one wide line.
+test('tracking numbers render stacked, one Purolator link per line', () => {
+  const js = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
+  const start = js.indexOf('function trackingLinks(tracking) {');
+  assert.notEqual(start, -1, 'trackingLinks missing from public/app.js');
+  let depth = 0; let end = -1;
+  for (let k = start; k < js.length; k++) {
+    if (js[k] === '{') depth++;
+    if (js[k] === '}') { depth--; if (depth === 0) { end = k + 1; break; } }
+  }
+  assert.notEqual(end, -1, 'could not find the end of trackingLinks');
+  const escStub = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const trackingLinks = new Function('esc', js.slice(start, end) + '; return trackingLinks;')(escStub);
+  const six = '520999209817, 520999209825,520999209833 , 520999209783,520999209841,520999209791';
+  const html = trackingLinks(six);
+  assert.equal((html.match(/<a class="track-link"/g) || []).length, 6, 'six numbers, six links');
+  assert.ok(html.includes('href="https://www.purolator.com/en/shipping/tracker?pins=520999209817"'), 'each link opens the Purolator tracker for its number');
+  assert.ok(html.includes('target="_blank" rel="noopener"'), 'links open in a new tab');
+  assert.ok(!html.includes(', '), 'no comma-joined run of numbers is left');
+  const one = trackingLinks('520997814048');
+  assert.equal((one.match(/<a class="track-link"/g) || []).length, 1, 'a single number stays a single link');
+  assert.ok(one.includes('pins=520997814048'));
+  assert.equal(trackingLinks(''), '—', 'no tracking shows a dash');
+  assert.equal(trackingLinks(null), '—');
+  assert.equal(trackingLinks(' , '), '—', 'blank entries are dropped');
+  // The page cell uses the renderer, and the links stack via CSS.
+  assert.ok(js.includes('${trackingLinks(o.tracking)}'), 'the Phone Orders cell renders through trackingLinks');
+  const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.css'), 'utf8');
+  assert.match(css, /\.track-link\s*\{\s*display:\s*block/, 'tracking links stack one per line');
+});
+
 test('the Phone Orders page is routed, admin-gated in the shell, and its modal asks IMEI and battery for a phone', () => {
   const js = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
   assert.ok(js.includes("['#/phone-orders', 'Phone Orders', 'admin']"), 'the menu entry exists and is admin-only');

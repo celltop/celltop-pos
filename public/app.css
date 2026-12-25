@@ -156,6 +156,7 @@ tr.overdue td:first-child { box-shadow: inset 3px 0 var(--danger); }
 .pill.warn { background: var(--warn-soft); color: var(--warn); border-color: transparent; }
 .pill.bad { background: var(--danger-soft); color: var(--danger); border-color: transparent; }
 .pill.brand { background: var(--brand-soft); color: var(--brand); border-color: transparent; }
+.track-link { display: block; }
 .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin-bottom: 14px; }
 .tabs a { padding: 8px 12px; color: var(--muted); font-weight: 600; border-bottom: 2px solid transparent; margin-bottom: -1px; }
 .tabs a.on { color: var(--brand); border-color: var(--brand); text-decoration: none; }
