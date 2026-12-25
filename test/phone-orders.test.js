@@ -200,10 +200,10 @@ test('the received date stays editable by hand, admin only', async () => {
 // Neither Best Buy nor 2nd Turn reports a delivery date, so a unit
 // can be stocked in by hand before its order row knows. An import
 // row that names the unit (unit_seq) and explicitly sets status,
-// received_date or item_id updates that unit only; a plain
-// re-import still changes nothing. Fails without the change: the
-// update fields used to be ignored with the duplicate row.
-test('import updates status, received date and item link of one named unit only', async () => {
+// received_date, item_id or tracking updates that unit only; a
+// plain re-import still changes nothing. Fails without the change:
+// the update fields used to be ignored with the duplicate row.
+test('import updates status, received date, item link and tracking of one named unit only', async () => {
   await setup();
   const ref = `UP-${uniq}`;
   const base = { source: 'bestbuy', order_ref: ref, category: 'phone', model: 'Pixel 9 Pro', storage: '128 Go', color: 'Obsidian', purchase_date: '2026-12-21', tracking: '520995888960', price_before_tax: 316.99, units: 2 };
@@ -231,6 +231,25 @@ test('import updates status, received date and item link of one named unit only'
   assert.equal(r.status, 400, 'an unknown status is refused');
   r = await call('POST', '/api/phone-orders/import', { rows: [{ ...base, unit_seq: 3, status: 'en_stock' }] });
   assert.equal(r.status, 400, 'a unit_seq past the row\'s units is refused');
+  // Tracking is a follow-up fact too: a seller's shipment number
+  // first taken for the carrier's tracking can be replaced by the
+  // real numbers on the one unit they belong to.
+  r = await call('POST', '/api/phone-orders/import', { rows: [{ ...base, unit_seq: 2, tracking: '520993544045, 2003830656477564' }] });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.updated, 1, 'exactly the named unit got the corrected tracking');
+  rows = (await call('GET', '/api/phone-orders')).body.filter((o) => o.order_ref === ref).sort((a, b) => a.unit_seq - b.unit_seq);
+  assert.equal(rows[1].tracking, '520993544045, 2003830656477564');
+  assert.equal(rows[0].tracking, '520995888960', 'the other unit keeps its tracking');
+  assert.equal(rows[1].status, 'en_route', 'a tracking-only update touches nothing else');
+  // Tracking without unit_seq is no update at all: every ordinary
+  // row carries a tracking value, so a re-import that merely shows
+  // a different one stays the usual no-op and changes nothing.
+  r = await call('POST', '/api/phone-orders/import', { rows: [{ ...base, tracking: '520993544045' }] });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.updated, 0, 'no unit named, no tracking rewritten');
+  rows = (await call('GET', '/api/phone-orders')).body.filter((o) => o.order_ref === ref).sort((a, b) => a.unit_seq - b.unit_seq);
+  assert.equal(rows[0].tracking, '520995888960');
+  assert.equal(rows[1].tracking, '520993544045, 2003830656477564');
 });
 
 // The tracking cell is client-side only, so this test pulls the
@@ -238,7 +257,7 @@ test('import updates status, received date and item link of one named unit only'
 // stubbed esc, like the receipt80 test in app.test.js. It fails
 // without the change: the cell used to print the raw comma-joined
 // string on one wide line.
-test('tracking numbers render stacked, one Purolator link per line', () => {
+test('tracking numbers render stacked, one per line, each linking to its own carrier', () => {
   const js = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
   const start = js.indexOf('function trackingLinks(tracking) {');
   assert.notEqual(start, -1, 'trackingLinks missing from public/app.js');
@@ -259,6 +278,19 @@ test('tracking numbers render stacked, one Purolator link per line', () => {
   const one = trackingLinks('520997814048');
   assert.equal((one.match(/<a class="track-link"/g) || []).length, 1, 'a single number stays a single link');
   assert.ok(one.includes('pins=520997814048'));
+  // A 16-digit number is Canada Post, not Purolator.
+  const cp = trackingLinks('2003830656477564');
+  assert.equal((cp.match(/<a class="track-link"/g) || []).length, 1, 'a 16-digit number links once');
+  assert.ok(cp.includes('href="https://www.canadapost-postescanada.ca/track-reperage/en#/search?searchFor=2003830656477564"'), 'the link opens the Canada Post tracker');
+  assert.ok(!cp.includes('purolator'), 'a Canada Post number never points at Purolator');
+  // A number in no carrier format — a seller's shipment number —
+  // stays plain text: no link to the wrong carrier.
+  const plain = trackingLinks('269995046');
+  assert.ok(!plain.includes('<a '), 'an unknown format gets no link');
+  assert.ok(plain.includes('269995046'), 'the number itself still shows');
+  const mixed = trackingLinks('520990177914, 2003830656477564, 269868456');
+  assert.equal((mixed.match(/<a class="track-link"/g) || []).length, 2, 'a mixed list links only the two carrier numbers');
+  assert.ok(mixed.includes('pins=520990177914') && mixed.includes('searchFor=2003830656477564'));
   assert.equal(trackingLinks(''), '—', 'no tracking shows a dash');
   assert.equal(trackingLinks(null), '—');
   assert.equal(trackingLinks(' , '), '—', 'blank entries are dropped');

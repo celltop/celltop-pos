@@ -1231,12 +1231,20 @@ async function pageSupplierOrders(el) {
 }
 // Tracking numbers arrive comma-separated (one order can ship in
 // several parcels — six Purolator numbers on one Best Buy order).
-// Show them stacked, one per line, each linking to the Purolator
-// tracker: side by side they stretch the row off the screen.
+// Show them stacked, one per line: side by side they stretch the
+// row off the screen. A number links to its carrier's tracker when
+// its format says who carries it — 12 digits starting with 5 is a
+// Purolator PIN, 16 digits is Canada Post — and anything else (a
+// seller's own shipment number, say) stays plain text rather than
+// a link that points at the wrong carrier.
 function trackingLinks(tracking) {
   const pins = String(tracking || '').split(',').map((s) => s.trim()).filter(Boolean);
   if (!pins.length) return '—';
-  return pins.map((pin) => `<a class="track-link" href="https://www.purolator.com/en/shipping/tracker?pins=${encodeURIComponent(pin)}" target="_blank" rel="noopener">${esc(pin)}</a>`).join('');
+  return pins.map((pin) => {
+    if (/^5\d{11}$/.test(pin)) return `<a class="track-link" href="https://www.purolator.com/en/shipping/tracker?pins=${encodeURIComponent(pin)}" target="_blank" rel="noopener">${esc(pin)}</a>`;
+    if (/^\d{16}$/.test(pin)) return `<a class="track-link" href="https://www.canadapost-postescanada.ca/track-reperage/en#/search?searchFor=${encodeURIComponent(pin)}" target="_blank" rel="noopener">${esc(pin)}</a>`;
+    return `<span class="track-link">${esc(pin)}</span>`;
+  }).join('');
 }
 // Phone orders (admin only, owner 2026-12-24): phones, laptops and
 // watches bought online (Best Buy, 2nd Turn), one row per unit. The
