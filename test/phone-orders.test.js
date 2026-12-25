@@ -120,9 +120,9 @@ test('add to stock: a phone becomes a device with the typed IMEI and battery, th
   await call('POST', '/api/phone-orders/import', { rows: [{ source: 'bestbuy', order_ref: ref, category: 'phone', model: 'iPhone 15 Pro Max', storage: '512 Go', color: 'Titane blanc', purchase_date: '2026-12-18', tracking: '269995046', price_before_tax: 649.99, note: 'reçu boîte Pixel 7a' }] });
   const row = (await call('GET', '/api/phone-orders')).body.find((o) => o.order_ref === ref);
   // No IMEI, no stock-in.
-  assert.equal((await call('POST', `/api/phone-orders/${row.id}/add-to-stock`, { battery_pct: 95 })).status, 400);
+  assert.equal((await call('POST', `/api/phone-orders/${row.id}/add-to-stock`, { battery_pct: 95, price: 999 })).status, 400);
   const today = (await call('GET', '/api/dashboard')).body.today;
-  const r = await call('POST', `/api/phone-orders/${row.id}/add-to-stock`, { imei: `IMEI-AS-${uniq}`, battery_pct: 95, grade: 'B' });
+  const r = await call('POST', `/api/phone-orders/${row.id}/add-to-stock`, { imei: `IMEI-AS-${uniq}`, battery_pct: 95, grade: 'B', price: 999 });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.equal(r.body.status, 'en_stock');
   assert.equal(r.body.received_date, today, 'received date is today (shop timezone)');
@@ -136,17 +136,18 @@ test('add to stock: a phone becomes a device with the typed IMEI and battery, th
   assert.equal(item.battery_pct, 95);
   assert.equal(item.grade, 'B');
   assert.equal(Number(item.cost), 649.99, 'cost is the order price before tax');
+  assert.equal(Number(item.price), 999, 'the sale price typed at stock-in is the item price');
   assert.equal(item.stock, 1);
   assert.equal(item.moves.length, 1, 'exactly one stock movement');
   assert.equal(item.serials.length, 1);
   assert.equal(item.serials[0].serial, `IMEI-AS-${uniq}`);
   // A second stock-in of the same row is refused, and the same IMEI
   // cannot be stocked in twice from another row either.
-  assert.equal((await call('POST', `/api/phone-orders/${row.id}/add-to-stock`, { imei: `IMEI-OTHER-${uniq}` })).status, 400);
+  assert.equal((await call('POST', `/api/phone-orders/${row.id}/add-to-stock`, { imei: `IMEI-OTHER-${uniq}`, price: 999 })).status, 400);
   const ref2 = `AS2-${uniq}`;
   await call('POST', '/api/phone-orders/import', { rows: [{ source: 'bestbuy', order_ref: ref2, category: 'phone', model: 'iPhone 15 Pro Max', storage: '512 Go', color: 'Titane blanc', purchase_date: '2026-12-18', price_before_tax: 649.99 }] });
   const row2 = (await call('GET', '/api/phone-orders')).body.find((o) => o.order_ref === ref2);
-  const dup = await call('POST', `/api/phone-orders/${row2.id}/add-to-stock`, { imei: `IMEI-AS-${uniq}` });
+  const dup = await call('POST', `/api/phone-orders/${row2.id}/add-to-stock`, { imei: `IMEI-AS-${uniq}`, price: 999 });
   assert.equal(dup.status, 400, JSON.stringify(dup.body));
   assert.match(dup.body.error || '', /already exists/i);
   const row2After = (await call('GET', '/api/phone-orders')).body.find((o) => o.id === row2.id);
@@ -158,19 +159,20 @@ test('add to stock: a watch becomes a device too; a laptop becomes an ordinary p
   const wref = `WA-${uniq}`;
   await call('POST', '/api/phone-orders/import', { rows: [{ source: '2ndturn', order_ref: wref, category: 'watch', model: 'Watch Series 10', storage: '46 mm', color: 'Jet Black', purchase_date: '2026-12-22', tracking: '520997814048', price_before_tax: 159.99 }] });
   const wrow = (await call('GET', '/api/phone-orders')).body.find((o) => o.order_ref === wref);
-  const wr = await call('POST', `/api/phone-orders/${wrow.id}/add-to-stock`, { imei: `SER-WA-${uniq}`, battery_pct: 100, grade: 'A' });
+  const wr = await call('POST', `/api/phone-orders/${wrow.id}/add-to-stock`, { imei: `SER-WA-${uniq}`, battery_pct: 100, grade: 'A', price: 299 });
   assert.equal(wr.status, 200, JSON.stringify(wr.body));
   const witem = (await call('GET', `/api/items/${wr.body.item_id}`)).body;
   assert.equal(witem.kind, 'device');
   assert.equal(witem.brand, 'Apple');
   assert.equal(Number(witem.cost), 159.99);
+  assert.equal(Number(witem.price), 299, 'the watch carries the sale price typed at stock-in');
   assert.equal(witem.stock, 1);
 
   const lref = `LA-${uniq}`;
   await call('POST', '/api/phone-orders/import', { rows: [{ source: 'bestbuy', order_ref: lref, category: 'laptop', model: 'Lenovo IdeaPad Flex 5i 14', storage: 'i5 · 512 SSD · 16GB RAM', purchase_date: '2026-12-10', price_before_tax: 499.99 }] });
   const lrow = (await call('GET', '/api/phone-orders')).body.find((o) => o.order_ref === lref);
   // No IMEI is asked for a laptop — and none may be recorded.
-  const lr = await call('POST', `/api/phone-orders/${lrow.id}/add-to-stock`, {});
+  const lr = await call('POST', `/api/phone-orders/${lrow.id}/add-to-stock`, { price: 899 });
   assert.equal(lr.status, 200, JSON.stringify(lr.body));
   const litem = (await call('GET', `/api/items/${lr.body.item_id}`)).body;
   assert.notEqual(litem.kind, 'device');
@@ -179,7 +181,52 @@ test('add to stock: a watch becomes a device too; a laptop becomes an ordinary p
   assert.equal(litem.moves.length, 1, 'exactly one stock movement');
   assert.equal(litem.serials.length, 0, 'a laptop carries no serial');
   assert.equal(Number(litem.cost), 499.99);
+  assert.equal(Number(litem.price), 899, 'the laptop carries the sale price typed at stock-in');
   assert.equal(litem.no_low_stock_alert, 1, 'laptops never alert when low');
+});
+
+// The sale price is set at stock-in, by hand, like the IMEI — the
+// first unit stocked in without one sat in inventory at $0. Stock-in
+// refuses an empty or $0 price, and once an identical unit is in
+// stock the list suggests its price for the next one. Fails without
+// the change: add-to-stock used to create the item priced 0 and
+// the list carried no suggested_price.
+test('add to stock: a sale price is required, and an identical unit in stock suggests its price', async () => {
+  await setup();
+  const ref = `SP-${uniq}`;
+  await call('POST', '/api/phone-orders/import', { rows: [{ source: 'bestbuy', order_ref: ref, category: 'phone', model: 'iPhone 18 Pro Max', storage: '256 Go', color: 'Noir', purchase_date: '2026-12-18', price_before_tax: 1499.99 }] });
+  const row = (await call('GET', '/api/phone-orders')).body.find((o) => o.order_ref === ref);
+  assert.equal(row.suggested_price, null, 'no identical unit in stock yet, no suggestion');
+  // No price at all, and a $0 price: both refused, nothing created.
+  let r = await call('POST', `/api/phone-orders/${row.id}/add-to-stock`, { imei: `IMEI-SP-${uniq}`, battery_pct: 100 });
+  assert.equal(r.status, 400, JSON.stringify(r.body));
+  assert.match(r.body.error || '', /sale price/i);
+  r = await call('POST', `/api/phone-orders/${row.id}/add-to-stock`, { imei: `IMEI-SP-${uniq}`, battery_pct: 100, price: 0 });
+  assert.equal(r.status, 400, JSON.stringify(r.body));
+  assert.match(r.body.error || '', /sale price/i);
+  let after = (await call('GET', '/api/phone-orders')).body.find((o) => o.id === row.id);
+  assert.equal(after.status, 'en_route', 'the refused stock-ins leave the row untouched');
+  assert.equal(after.item_id, null);
+  // With a price, the unit stocks in and the item carries it.
+  r = await call('POST', `/api/phone-orders/${row.id}/add-to-stock`, { imei: `IMEI-SP-${uniq}`, battery_pct: 100, price: 1800 });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const item = (await call('GET', `/api/items/${r.body.item_id}`)).body;
+  assert.equal(Number(item.price), 1800, 'the created device sells at the typed price, not $0');
+  // A second unit of the same phone (same model, storage, colour)
+  // is suggested the first unit's price; another colour is not.
+  const ref2 = `SP2-${uniq}`;
+  await call('POST', '/api/phone-orders/import', { rows: [
+    { source: 'bestbuy', order_ref: ref2, category: 'phone', model: 'iPhone 18 Pro Max', storage: '256 Go', color: 'Noir', purchase_date: '2026-12-19', price_before_tax: 1499.99 },
+    { source: 'bestbuy', order_ref: ref2, category: 'phone', model: 'iPhone 18 Pro Max', storage: '256 Go', color: 'Blanc', purchase_date: '2026-12-19', price_before_tax: 1499.99 },
+  ] });
+  const rows2 = (await call('GET', '/api/phone-orders')).body.filter((o) => o.order_ref === ref2);
+  assert.equal(rows2.find((o) => o.color === 'Noir').suggested_price, 1800, 'the twin in stock suggests its $1,800');
+  assert.equal(rows2.find((o) => o.color === 'Blanc').suggested_price, null, 'a different colour has no twin, no suggestion');
+  // Laptops suggest too, matched on model and specs.
+  const lref = `SP3-${uniq}`;
+  await call('POST', '/api/phone-orders/import', { rows: [{ source: 'bestbuy', order_ref: lref, category: 'laptop', model: 'Lenovo IdeaPad Flex 5i 14', storage: 'i5 · 512 SSD · 16GB RAM', purchase_date: '2026-12-10', price_before_tax: 499.99 }] });
+  const lrow = (await call('GET', '/api/phone-orders')).body.find((o) => o.order_ref === lref);
+  assert.equal(lrow.suggested_price, 899, 'the laptop already stocked in at $899 suggests its price');
 });
 
 test('the received date stays editable by hand, admin only', async () => {
@@ -330,5 +377,8 @@ test('the Phone Orders page is routed, admin-gated in the shell, and its modal a
   const modalSrc = js.slice(mstart, js.indexOf('// Reception', mstart));
   assert.ok(modalSrc.includes("inp('imei'"), 'the modal asks for the IMEI');
   assert.ok(modalSrc.includes("inp('battery_pct'"), 'the modal asks for the battery %');
+  assert.ok(modalSrc.includes("inp('price'"), 'the modal asks for the sale price');
+  assert.ok(modalSrc.includes('Sale price'), 'the sale price field is labelled');
+  assert.ok(modalSrc.includes('o.suggested_price'), 'the sale price opens pre-filled from an identical unit in stock');
   assert.ok(modalSrc.includes("o.category === 'laptop'"), 'a laptop row skips the IMEI form');
 });

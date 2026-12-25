@@ -1259,7 +1259,7 @@ async function pagePhoneOrders(el) {
   const rows = await GET('/phone-orders');
   const transit = rows.filter((o) => o.status !== 'en_stock').length;
   el.innerHTML = pageTop('Phone Orders') + `
-  <div class="card"><p class="small muted" style="margin-top:0">Phones, laptops and watches ordered from Best Buy and 2nd Turn — one row per unit, newest purchase first. ${transit} in transit · ${rows.length - transit} in stock. Prices are before tax. When a unit arrives, “Add to stock” creates it in Inventory at that cost.</p>
+  <div class="card"><p class="small muted" style="margin-top:0">Phones, laptops and watches ordered from Best Buy and 2nd Turn — one row per unit, newest purchase first. ${transit} in transit · ${rows.length - transit} in stock. Prices are before tax. When a unit arrives, “Add to stock” creates it in Inventory at that cost — you set its sale price as you stock it in.</p>
   ${rows.length ? `<div class="table-wrap"><table><tr><th>Model</th><th>Purchase date</th><th>Tracking</th><th class="right">Price before tax</th><th>Received date</th><th>Storage</th><th>Color</th><th></th></tr>
   ${rows.map((o) => `<tr>
     <td><b>${esc(o.model)}</b><div class="small muted">${o.source === 'bestbuy' ? 'Best Buy' : '2nd Turn'} · Order ${esc(o.order_ref)}</div>${o.note ? `<div class="small">${esc(o.note)}</div>` : ''}</td>
@@ -1279,16 +1279,19 @@ function phoneOrderStockModal(el, o) {
   if (!o) return;
   const head = `<h2>Add to stock</h2><p class="small muted" style="margin-top:0">${esc(o.model)}${o.storage ? ` · ${esc(o.storage)}` : ''}${o.color ? ` · ${esc(o.color)}` : ''}<br>Cost ${money(o.price_before_tax)} — the price before tax from order ${esc(o.order_ref)}.</p>`;
   if (o.category === 'laptop') {
-    const m = modal(head + `<p class="small">A laptop is filed as a regular product — no serial, like every laptop in this shop.</p><div class="row"><button class="btn primary" id="po-go">Create in stock</button><button class="btn" data-action="close-modal">Cancel</button></div>`);
-    $('#po-go', m).onclick = act(async () => { const r = await POST(`/phone-orders/${o.id}/add-to-stock`, {}); closeModal(); toast('In stock — ' + r.item.name); pagePhoneOrders(el); });
+    const m = modal(head + `<form id="pof"><p class="small">A laptop is filed as a regular product — no serial, like every laptop in this shop.</p><div class="grid g2">
+    ${field('Sale price', inp('price', o.suggested_price ?? '', 'type="number" min="0.01" step="0.01" required placeholder="e.g. 899"'))}
+    </div><p class="small muted">The sale price is required — a unit never goes into stock at $0. It is pre-filled when an identical unit is already in stock.</p><div class="row"><button class="btn primary">Create in stock</button><button class="btn" type="button" data-action="close-modal">Cancel</button></div></form>`);
+    $('#pof', m).onsubmit = act(async (e) => { const f = form(e.target); const r = await POST(`/phone-orders/${o.id}/add-to-stock`, { price: f.price }); closeModal(); toast('In stock — ' + r.item.name); pagePhoneOrders(el); });
     return;
   }
   const m = modal(head + `<form id="pof"><div class="grid g2">
     ${field('IMEI', inp('imei', '', 'required autofocus placeholder="e.g. 352..."'))}
     ${field('Battery %', inp('battery_pct', '', 'type="number" min="0" max="100" step="1" placeholder="e.g. 95"'))}
     ${field('Grade', sel('grade', [['A', 'A — excellent'], ['B', 'B — good'], ['C', 'C — acceptable']], 'A'))}
-    </div><p class="small muted">Type the IMEI and the battery from the unit in your hand — they are on no invoice.</p><button class="btn primary">Create in stock</button></form>`);
-  $('#pof', m).onsubmit = act(async (e) => { const f = form(e.target); const r = await POST(`/phone-orders/${o.id}/add-to-stock`, { imei: f.imei, battery_pct: f.battery_pct, grade: f.grade }); closeModal(); toast('In stock — ' + r.item.name); pagePhoneOrders(el); });
+    ${field('Sale price', inp('price', o.suggested_price ?? '', 'type="number" min="0.01" step="0.01" required placeholder="e.g. 1800"'))}
+    </div><p class="small muted">Type the IMEI and the battery from the unit in your hand — they are on no invoice. The sale price is required too — a unit never goes into stock at $0 — and it is pre-filled when an identical unit is already in stock.</p><button class="btn primary">Create in stock</button></form>`);
+  $('#pof', m).onsubmit = act(async (e) => { const f = form(e.target); const r = await POST(`/phone-orders/${o.id}/add-to-stock`, { imei: f.imei, battery_pct: f.battery_pct, grade: f.grade, price: f.price }); closeModal(); toast('In stock — ' + r.item.name); pagePhoneOrders(el); });
 }
 // Reception (manual receiving): a full page, not a modal, because
 // receiving a delivery can pause midway — a product the inventory

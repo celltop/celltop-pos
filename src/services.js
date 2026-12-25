@@ -803,7 +803,27 @@ function getSupplierOrder(ref) {
 const PHONE_ORDER_SOURCES = ['bestbuy', '2ndturn'];
 const PHONE_ORDER_CATEGORIES = ['phone', 'laptop', 'watch'];
 function listPhoneOrders() {
-  return all('SELECT * FROM phone_orders ORDER BY purchase_date DESC, id');
+  const rows = all('SELECT * FROM phone_orders ORDER BY purchase_date DESC, id');
+  // The sale price an identical unit already in inventory sells
+  // for, so stocking in a second unit of the same phone does not
+  // start from a blank price (the first 18 Pro Max sells at
+  // $1,800 — the second one should open pre-filled at $1,800).
+  // Devices are filed by model + storage + colour; a laptop
+  // carries its specs in the product name instead, so the name
+  // is what gets matched there.
+  const norm = (v) => String(v || '').trim().toLowerCase();
+  const priced = all('SELECT id, kind, category, name, model, storage, color, price FROM items WHERE active = 1 AND price > 0 ORDER BY id');
+  for (const row of rows) {
+    row.suggested_price = null;
+    if (row.status === 'en_stock') continue;
+    const twin = priced.filter((i) => {
+      if (norm(i.model) !== norm(row.model)) return false;
+      if (row.category === 'laptop') return i.category === 'Laptop' && (!row.storage || norm(i.name).includes(norm(row.storage)));
+      return i.kind === 'device' && norm(i.storage) === norm(row.storage) && norm(i.color) === norm(row.color);
+    }).pop();
+    if (twin) row.suggested_price = twin.price;
+  }
+  return rows;
 }
 function importPhoneOrders({ rows } = {}, actor) {
   if (!Array.isArray(rows) || !rows.length) throw new AppError('rows must be a non-empty list');
@@ -879,10 +899,15 @@ function phoneOrderBrand(model) {
   if (/^watch/i.test(m)) return { brand: 'Apple', model: m };
   return { brand: m.split(/\s+/)[0] || '', model: m };
 }
-function addPhoneOrderToStock(id, { imei = '', battery_pct = null, grade = 'A' } = {}, actor) {
+function addPhoneOrderToStock(id, { imei = '', battery_pct = null, grade = 'A', price = null } = {}, actor) {
   const row = get('SELECT * FROM phone_orders WHERE id = ?', id);
   if (!row) throw notFound('Phone order');
   if (row.status === 'en_stock') throw new AppError('This unit is already in stock');
+  // A unit never goes into stock at $0: the sale price is set at
+  // stock-in, by hand, like the IMEI — it is on no invoice either.
+  // Without this the created device sat in inventory priced 0.
+  const salePrice = money(num(price));
+  if (!(salePrice > 0)) throw new AppError('Enter the sale price — a unit cannot go into stock at $0');
   const supplier = row.source === 'bestbuy' ? 'Best Buy' : '2nd Turn';
   return tx(() => {
     let item;
@@ -891,7 +916,7 @@ function addPhoneOrderToStock(id, { imei = '', battery_pct = null, grade = 'A' }
       // name, no serial, no low-stock alert. One unit, cost from the
       // order, stock-in through the usual creation (one move).
       const name = [row.model, row.storage].filter(Boolean).join(' · ');
-      item = saveItem({ kind: 'part', name, category: 'Laptop', model: row.model, cost: row.price_before_tax, price: 0, supplier, no_low_stock_alert: 1, stock: 1 }, null, actor);
+      item = saveItem({ kind: 'part', name, category: 'Laptop', model: row.model, cost: row.price_before_tax, price: salePrice, supplier, no_low_stock_alert: 1, stock: 1 }, null, actor);
     } else {
       const serial = String(imei || '').trim();
       if (!serial) throw new AppError('IMEI is required');
@@ -900,7 +925,7 @@ function addPhoneOrderToStock(id, { imei = '', battery_pct = null, grade = 'A' }
         kind: 'device', brand, model, category: 'Phones', serial,
         grade: String(grade || 'A').toUpperCase(),
         battery_pct: (battery_pct === '' || battery_pct === null || battery_pct === undefined) ? null : battery_pct,
-        storage: row.storage, color: row.color, cost: row.price_before_tax, price: 0, supplier,
+        storage: row.storage, color: row.color, cost: row.price_before_tax, price: salePrice, supplier,
       }, null, actor);
     }
     run('UPDATE phone_orders SET status = ?, item_id = ?, received_date = ? WHERE id = ?', 'en_stock', item.id, localToday(), id);
