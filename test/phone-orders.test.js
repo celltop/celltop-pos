@@ -200,10 +200,11 @@ test('the received date stays editable by hand, admin only', async () => {
 // Neither Best Buy nor 2nd Turn reports a delivery date, so a unit
 // can be stocked in by hand before its order row knows. An import
 // row that names the unit (unit_seq) and explicitly sets status,
-// received_date, item_id or tracking updates that unit only; a
-// plain re-import still changes nothing. Fails without the change:
-// the update fields used to be ignored with the duplicate row.
-test('import updates status, received date, item link and tracking of one named unit only', async () => {
+// received_date, item_id, tracking or note updates that unit only;
+// a plain re-import still changes nothing. Fails without the
+// change: the update fields used to be ignored with the duplicate
+// row.
+test('import updates status, received date, item link, tracking and note of one named unit only', async () => {
   await setup();
   const ref = `UP-${uniq}`;
   const base = { source: 'bestbuy', order_ref: ref, category: 'phone', model: 'Pixel 9 Pro', storage: '128 Go', color: 'Obsidian', purchase_date: '2026-12-21', tracking: '520995888960', price_before_tax: 316.99, units: 2 };
@@ -250,6 +251,20 @@ test('import updates status, received date, item link and tracking of one named 
   rows = (await call('GET', '/api/phone-orders')).body.filter((o) => o.order_ref === ref).sort((a, b) => a.unit_seq - b.unit_seq);
   assert.equal(rows[0].tracking, '520995888960');
   assert.equal(rows[1].tracking, '520993544045, 2003830656477564');
+  // The note follows the same rule: corrected on the named unit
+  // only (a dispute note written before the facts were checked),
+  // and a plain re-import carrying another note changes nothing.
+  r = await call('POST', '/api/phone-orders/import', { rows: [{ ...base, unit_seq: 1, note: 'reçu — seul le deuxième article manque' }] });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.updated, 1, 'exactly the named unit got the corrected note');
+  rows = (await call('GET', '/api/phone-orders')).body.filter((o) => o.order_ref === ref).sort((a, b) => a.unit_seq - b.unit_seq);
+  assert.equal(rows[0].note, 'reçu — seul le deuxième article manque');
+  assert.equal(rows[1].note, null, 'the other unit keeps its (empty) note');
+  r = await call('POST', '/api/phone-orders/import', { rows: [{ ...base, note: 'autre note' }] });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.updated, 0, 'no unit named, no note rewritten');
+  rows = (await call('GET', '/api/phone-orders')).body.filter((o) => o.order_ref === ref).sort((a, b) => a.unit_seq - b.unit_seq);
+  assert.equal(rows[0].note, 'reçu — seul le deuxième article manque');
 });
 
 // The tracking cell is client-side only, so this test pulls the

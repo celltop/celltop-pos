@@ -825,20 +825,22 @@ function importPhoneOrders({ rows } = {}, actor) {
       // A row may also carry the follow-up facts the sellers never
       // send — status, received_date, item_id — for ONE unit, named
       // by unit_seq (a unit stocked in by hand before its order row
-      // was followed up, for example). Tracking joins them, with a
-      // twist: every ordinary row carries a tracking value for the
-      // insert, so tracking only counts as an update when unit_seq
-      // names the unit (a seller shipment number first taken for
-      // the carrier's tracking, corrected once the real one is
-      // known). When present they are applied to that unit's row;
+      // was followed up, for example). Tracking and the note join
+      // them, with a twist: every ordinary row carries a tracking
+      // and a note value for the insert, so those two only count
+      // as an update when unit_seq names the unit (a seller
+      // shipment number first taken for the carrier's tracking,
+      // corrected once the real one is known; a note written when
+      // a dispute was still unclear, corrected once the facts
+      // are). When present they are applied to that unit's row;
       // without them a re-import stays a pure no-op, exactly as
       // before.
       const hasUpdate = ['status', 'received_date', 'item_id'].some((k) => k in row)
-        || ('tracking' in row && row.unit_seq !== undefined && row.unit_seq !== null);
+        || (('tracking' in row || 'note' in row) && row.unit_seq !== undefined && row.unit_seq !== null);
       let updateSeq = null;
       if (hasUpdate) {
         updateSeq = int(row.unit_seq, 0);
-        if (!updateSeq || updateSeq > units) throw new AppError('unit_seq must name one of the row\'s units when an import row sets status, received_date, item_id or tracking');
+        if (!updateSeq || updateSeq > units) throw new AppError('unit_seq must name one of the row\'s units when an import row sets status, received_date, item_id, tracking or note');
         if ('status' in row && !['en_route', 'en_stock'].includes(String(row.status).trim().toLowerCase())) throw new AppError('status must be "en_route" or "en_stock"');
         if ('received_date' in row && row.received_date && !isDate(dateOnly(row.received_date))) throw new AppError('Received date must be a date (YYYY-MM-DD)');
         if ('item_id' in row && row.item_id !== null && !int(row.item_id, 0)) throw new AppError('item_id must be an item id or null');
@@ -855,6 +857,7 @@ function importPhoneOrders({ rows } = {}, actor) {
           if ('received_date' in row) { sets.push('received_date = ?'); vals.push(row.received_date ? dateOnly(row.received_date) : null); }
           if ('item_id' in row) { sets.push('item_id = ?'); vals.push(row.item_id === null ? null : int(row.item_id, 0)); }
           if ('tracking' in row) { sets.push('tracking = ?'); vals.push(String(row.tracking || '').trim()); }
+          if ('note' in row) { sets.push('note = ?'); vals.push(row.note ? String(row.note) : null); }
           const u = run(`UPDATE phone_orders SET ${sets.join(', ')} WHERE source = ? AND order_ref = ? AND model = ? AND storage = ? AND color = ? AND unit_seq = ?`,
             ...vals, source, order_ref, model, storage, color, seq);
           if (!r.changes && u.changes) updated++;
