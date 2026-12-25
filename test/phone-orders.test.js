@@ -197,6 +197,42 @@ test('the received date stays editable by hand, admin only', async () => {
   assert.equal(r.body.received_date, null, 'the date can be cleared again');
 });
 
+// Neither Best Buy nor 2nd Turn reports a delivery date, so a unit
+// can be stocked in by hand before its order row knows. An import
+// row that names the unit (unit_seq) and explicitly sets status,
+// received_date or item_id updates that unit only; a plain
+// re-import still changes nothing. Fails without the change: the
+// update fields used to be ignored with the duplicate row.
+test('import updates status, received date and item link of one named unit only', async () => {
+  await setup();
+  const ref = `UP-${uniq}`;
+  const base = { source: 'bestbuy', order_ref: ref, category: 'phone', model: 'Pixel 9 Pro', storage: '128 Go', color: 'Obsidian', purchase_date: '2026-12-21', tracking: '520995888960', price_before_tax: 316.99, units: 2 };
+  let r = await call('POST', '/api/phone-orders/import', { rows: [base] });
+  assert.equal(r.body.inserted, 2);
+  r = await call('POST', '/api/phone-orders/import', { rows: [base] });
+  assert.equal(r.body.inserted, 0);
+  assert.equal(r.body.updated, 0, 'a plain re-import updates nothing');
+  let rows = (await call('GET', '/api/phone-orders')).body.filter((o) => o.order_ref === ref);
+  assert.equal(rows.length, 2);
+  assert.ok(rows.every((o) => o.status === 'en_route' && !o.received_date && !o.item_id), 'both units start in transit, undated, unlinked');
+  r = await call('POST', '/api/phone-orders/import', { rows: [{ ...base, unit_seq: 1, status: 'en_stock', received_date: '2026-12-22', item_id: 424242 }] });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.updated, 1, 'exactly the named unit was updated');
+  rows = (await call('GET', '/api/phone-orders')).body.filter((o) => o.order_ref === ref).sort((a, b) => a.unit_seq - b.unit_seq);
+  assert.equal(rows[0].status, 'en_stock');
+  assert.equal(rows[0].received_date, '2026-12-22');
+  assert.equal(rows[0].item_id, 424242);
+  assert.equal(rows[1].status, 'en_route', 'the second unit is untouched');
+  assert.equal(rows[1].received_date, null);
+  assert.equal(rows[1].item_id, null);
+  r = await call('POST', '/api/phone-orders/import', { rows: [{ ...base, status: 'en_stock' }] });
+  assert.equal(r.status, 400, 'update fields without unit_seq are refused');
+  r = await call('POST', '/api/phone-orders/import', { rows: [{ ...base, unit_seq: 2, status: 'lost' }] });
+  assert.equal(r.status, 400, 'an unknown status is refused');
+  r = await call('POST', '/api/phone-orders/import', { rows: [{ ...base, unit_seq: 3, status: 'en_stock' }] });
+  assert.equal(r.status, 400, 'a unit_seq past the row\'s units is refused');
+});
+
 // The tracking cell is client-side only, so this test pulls the
 // trackingLinks renderer out of public/app.js and runs it with a
 // stubbed esc, like the receipt80 test in app.test.js. It fails

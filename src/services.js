@@ -790,6 +790,9 @@ function getSupplierOrder(ref) {
 // to stock-in. The POS cannot read Best Buy or Gmail itself, so rows
 // arrive through the import API (manager: the shop's assistant feeds
 // it) and wait here as 'en_route'. The page itself is admin-only.
+// An import row that names a unit (unit_seq) and sets status,
+// received_date or item_id updates that unit's row — the facts the
+// sellers never send, supplied after the fact.
 // Only phones, laptops and watches belong here — games, accessories
 // and everything else are filtered out at import, never stored.
 // "Add to stock" turns a row into the real thing in Inventory: a phone
@@ -804,7 +807,7 @@ function listPhoneOrders() {
 }
 function importPhoneOrders({ rows } = {}, actor) {
   if (!Array.isArray(rows) || !rows.length) throw new AppError('rows must be a non-empty list');
-  let inserted = 0; let skipped = 0; let filtered = 0;
+  let inserted = 0; let updated = 0; let skipped = 0; let filtered = 0;
   tx(() => {
     for (const row of rows) {
       const source = String(row.source || '').trim().toLowerCase();
@@ -816,18 +819,44 @@ function importPhoneOrders({ rows } = {}, actor) {
       const order_ref = String(row.order_ref || '').trim();
       const model = String(row.model || '').trim();
       if (!order_ref || !model) throw new AppError('Each phone order row needs an order reference and a model');
+      const storage = String(row.storage || '').trim();
+      const color = String(row.color || '').trim();
       const units = Math.max(1, Math.min(int(row.units, 1), 100));
+      // A row may also carry the follow-up facts the sellers never
+      // send — status, received_date, item_id — for ONE unit, named
+      // by unit_seq (a unit stocked in by hand before its order row
+      // was followed up, for example). When present they are applied
+      // to that unit's row; without them a re-import stays a pure
+      // no-op, exactly as before.
+      const hasUpdate = ['status', 'received_date', 'item_id'].some((k) => k in row);
+      let updateSeq = null;
+      if (hasUpdate) {
+        updateSeq = int(row.unit_seq, 0);
+        if (!updateSeq || updateSeq > units) throw new AppError('unit_seq must name one of the row\'s units when an import row sets status, received_date or item_id');
+        if ('status' in row && !['en_route', 'en_stock'].includes(String(row.status).trim().toLowerCase())) throw new AppError('status must be "en_route" or "en_stock"');
+        if ('received_date' in row && row.received_date && !isDate(dateOnly(row.received_date))) throw new AppError('Received date must be a date (YYYY-MM-DD)');
+        if ('item_id' in row && row.item_id !== null && !int(row.item_id, 0)) throw new AppError('item_id must be an item id or null');
+      }
       for (let seq = 1; seq <= units; seq++) {
         const r = run(`INSERT OR IGNORE INTO phone_orders (source, order_ref, category, model, storage, color, purchase_date, tracking, price_before_tax, note, unit_seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          source, order_ref, category, model, String(row.storage || '').trim(), String(row.color || '').trim(),
+          source, order_ref, category, model, storage, color,
           dateOnly(row.purchase_date), String(row.tracking || '').trim(), money(num(row.price_before_tax)),
           row.note ? String(row.note) : null, seq);
         if (r.changes) inserted++; else skipped++;
+        if (updateSeq === seq) {
+          const sets = []; const vals = [];
+          if ('status' in row) { sets.push('status = ?'); vals.push(String(row.status).trim().toLowerCase()); }
+          if ('received_date' in row) { sets.push('received_date = ?'); vals.push(row.received_date ? dateOnly(row.received_date) : null); }
+          if ('item_id' in row) { sets.push('item_id = ?'); vals.push(row.item_id === null ? null : int(row.item_id, 0)); }
+          const u = run(`UPDATE phone_orders SET ${sets.join(', ')} WHERE source = ? AND order_ref = ? AND model = ? AND storage = ? AND color = ? AND unit_seq = ?`,
+            ...vals, source, order_ref, model, storage, color, seq);
+          if (!r.changes && u.changes) updated++;
+        }
       }
     }
   });
-  audit(actor?.name, 'phone_orders.import', `${inserted} added, ${skipped} already there, ${filtered} filtered out`);
-  return { inserted, skipped, filtered };
+  audit(actor?.name, 'phone_orders.import', `${inserted} added, ${updated} updated, ${skipped} already there, ${filtered} filtered out`);
+  return { inserted, updated, skipped, filtered };
 }
 // The brand a device is filed under, from the order's model name —
 // the same filing the New device form produces ("Apple iPhone 13",
