@@ -113,6 +113,14 @@ add('GET', '/phone-orders', 'admin', () => S.listPhoneOrders());
 add('POST', '/phone-orders/import', 'manager', (c) => S.importPhoneOrders(c.body, c.user));
 add('POST', '/phone-orders/:id/add-to-stock', 'admin', (c) => S.addPhoneOrderToStock(c.id, c.body, c.user));
 add('PUT', '/phone-orders/:id', 'admin', (c) => S.updatePhoneOrder(c.id, c.body));
+// Refurb parts (owner, 2026-12-25): attaching a part to a resale
+// unit is a stock operation, so it sits at manager like the stock
+// adjustment — the assistant's API key (manager) can do it too.
+// The two doors (a phone order row, a stocked item) are one
+// mechanism in the service layer; removal is by attached-row id.
+add('POST', '/phone-orders/:id/parts', 'manager', (c) => S.attachPart({ ...c.body, phone_order_id: c.id }, c.user));
+add('POST', '/items/:id/parts', 'manager', (c) => S.attachPart({ ...c.body, item_id: c.id }, c.user));
+add('DELETE', '/attached-parts/:id', 'manager', (c) => S.detachPart(c.id, c.user));
 
 add('GET', '/prices', 'tech', (c) => S.listPrices(c.query));
 add('POST', '/prices', 'manager', (c) => S.savePrice(c.body));

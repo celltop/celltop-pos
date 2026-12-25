@@ -1246,6 +1246,30 @@ function trackingLinks(tracking) {
     return `<span class="track-link">${esc(pin)}</span>`;
   }).join('');
 }
+// Refurb part picker (owner, 2026-12-25): a part for a resale unit,
+// picked from inventory like the ticket picker. `post(part_item_id,
+// qty)` does the attach; the part leaves stock at once and its cost
+// joins the unit's cost. `onDone` re-renders the caller's page.
+function addPartModal(post, onDone) {
+  let selected = null;
+  const m = modal(`<h2>Add part</h2><p class="small muted" style="margin-top:0">The part leaves inventory right away, and its cost is added to this unit's cost.</p><div class="row"><input class="grow" id="apq" placeholder="Search parts by name, SKU, barcode…" autofocus><input id="apqty" type="number" value="1" min="1" style="width:80px"><button class="btn primary" id="apadd">Add part</button></div><div id="apr" style="margin-top:8px"></div>`, { wide: true });
+  const load = async () => {
+    const rows = (await GET('/items?limit=5000&q=' + encodeURIComponent($('#apq', m).value))).filter((i) => i.kind !== 'device' && i.kind !== 'service');
+    $('#apr', m).innerHTML = rows.length ? `<table>${rows.slice(0, 30).map((i) => `<tr class="click" data-id="${i.id}"><td>${esc(i.name)}<div class="small muted mono">${esc(i.sku)}</div></td><td class="right">${i.stock} in stock</td><td class="right">cost ${money(i.cost)}</td></tr>`).join('')}</table>` : '<div class="empty">No parts match.</div>';
+    $$('tr[data-id]', m).forEach((tr) => (tr.onclick = () => { selected = rows.find((i) => i.id == tr.dataset.id); $$('tr[data-id]', m).forEach((x) => x.classList.toggle('sel', x === tr)); }));
+  };
+  $('#apadd', m).onclick = act(async () => { if (!selected) throw new Error('Pick a part first'); await post(selected.id, Number($('#apqty', m).value) || 1); closeModal(); toast('Part added — ' + selected.name); onDone(); });
+  let t; $('#apq', m).oninput = () => { clearTimeout(t); t = setTimeout(load, 150); }; load();
+}
+// The Remove buttons on attached-parts lists (Phone Orders and the
+// item page share them): the part goes back into stock and the
+// unit's cost drops by its cost, after a confirmation.
+function bindDetachParts(scope, onDone) {
+  scope.querySelectorAll('[data-unpart]').forEach((b) => (b.onclick = act(async () => {
+    if (!confirm('Remove this part? It goes back into stock and the unit cost drops by its cost.')) return;
+    await DEL('/attached-parts/' + b.dataset.unpart); toast('Part removed'); onDone();
+  })));
+}
 // Phone orders (admin only, owner 2026-12-24): phones, laptops and
 // watches bought online (Best Buy, 2nd Turn), one row per unit. The
 // POS cannot read those accounts itself — the rows are fed through
@@ -1259,25 +1283,27 @@ async function pagePhoneOrders(el) {
   const rows = await GET('/phone-orders');
   const transit = rows.filter((o) => o.status !== 'en_stock').length;
   el.innerHTML = pageTop('Phone Orders') + `
-  <div class="card"><p class="small muted" style="margin-top:0">Phones, laptops and watches ordered from Best Buy and 2nd Turn — one row per unit, newest purchase first. ${transit} in transit · ${rows.length - transit} in stock. Prices are before tax. When a unit arrives, “Add to stock” creates it in Inventory at that cost — you set its sale price as you stock it in.</p>
+  <div class="card"><p class="small muted" style="margin-top:0">Phones, laptops and watches ordered from Best Buy and 2nd Turn — one row per unit, newest purchase first. ${transit} in transit · ${rows.length - transit} in stock. Prices are before tax. When a unit arrives, “Add to stock” creates it in Inventory at that cost — you set its sale price as you stock it in. If a unit needs a battery or a screen before it can be sold, “Add part” takes the part out of inventory and adds its cost to the unit.</p>
   ${rows.length ? `<div class="table-wrap"><table><tr><th>Model</th><th>Purchase date</th><th>Tracking</th><th class="right">Price before tax</th><th>Received date</th><th>Storage</th><th>Color</th><th></th></tr>
   ${rows.map((o) => `<tr>
-    <td><b>${esc(o.model)}</b><div class="small muted">${o.source === 'bestbuy' ? 'Best Buy' : '2nd Turn'} · Order ${esc(o.order_ref)}</div>${o.note ? `<div class="small">${esc(o.note)}</div>` : ''}</td>
+    <td><b>${esc(o.model)}</b><div class="small muted">${o.source === 'bestbuy' ? 'Best Buy' : '2nd Turn'} · Order ${esc(o.order_ref)}</div>${o.note ? `<div class="small">${esc(o.note)}</div>` : ''}${o.parts && o.parts.length ? `<div class="small" style="margin-top:4px">Parts added:${o.parts.map((p) => `<div>· ${esc(p.part_name)} ×${esc(p.qty)} — ${money(p.line_total)} <button class="btn sm danger" data-unpart="${p.id}">Remove</button></div>`).join('')}<div><b>Total cost ${money(o.total_cost)}</b> <span class="muted">(price ${money(o.price_before_tax)} + parts ${money(o.parts_total)})</span></div></div>` : ''}</td>
     <td>${o.purchase_date ? d(o.purchase_date) : '—'}</td>
     <td class="mono small">${trackingLinks(o.tracking)}</td>
     <td class="right">${money(o.price_before_tax)}</td>
     <td><input type="date" data-recv="${o.id}" value="${esc(o.received_date || '')}" aria-label="Received date"></td>
     <td>${esc(o.storage || '—')}</td>
     <td>${esc(o.color || '—')}</td>
-    <td class="right">${o.status === 'en_stock' ? `<span class="pill ok">In stock</span>${o.item_id ? ` <a href="#/inventory/${o.item_id}">Item</a>` : ''}` : `<button class="btn sm primary" data-stock="${o.id}">Add to stock</button>`}</td>
+    <td class="right">${o.status === 'en_stock' ? `<span class="pill ok">In stock</span>${o.item_id ? ` <a href="#/inventory/${o.item_id}">Item</a>` : ''}` : `<button class="btn sm primary" data-stock="${o.id}">Add to stock</button>`} <button class="btn sm" data-addpart="${o.id}">Add part</button></td>
   </tr>`).join('')}</table></div>` : '<div class="empty">No phone orders yet.</div>'}
   </div>`;
   el.querySelectorAll('[data-recv]').forEach((inp) => (inp.onchange = act(async () => { await PUT('/phone-orders/' + inp.dataset.recv, { received_date: inp.value || null }); toast('Received date saved'); })));
   el.querySelectorAll('[data-stock]').forEach((b) => (b.onclick = () => phoneOrderStockModal(el, rows.find((o) => o.id === Number(b.dataset.stock)))));
+  el.querySelectorAll('[data-addpart]').forEach((b) => (b.onclick = () => addPartModal((part_item_id, qty) => POST(`/phone-orders/${b.dataset.addpart}/parts`, { part_item_id, qty }), () => pagePhoneOrders(el))));
+  bindDetachParts(el, () => pagePhoneOrders(el));
 }
 function phoneOrderStockModal(el, o) {
   if (!o) return;
-  const head = `<h2>Add to stock</h2><p class="small muted" style="margin-top:0">${esc(o.model)}${o.storage ? ` · ${esc(o.storage)}` : ''}${o.color ? ` · ${esc(o.color)}` : ''}<br>Cost ${money(o.price_before_tax)} — the price before tax from order ${esc(o.order_ref)}.</p>`;
+  const head = `<h2>Add to stock</h2><p class="small muted" style="margin-top:0">${esc(o.model)}${o.storage ? ` · ${esc(o.storage)}` : ''}${o.color ? ` · ${esc(o.color)}` : ''}<br>Cost ${money(o.total_cost ?? o.price_before_tax)} — the price before tax from order ${esc(o.order_ref)}${o.parts_total ? `, plus ${money(o.parts_total)} of parts added` : ''}.</p>`;
   if (o.category === 'laptop') {
     const m = modal(head + `<form id="pof"><p class="small">A laptop is filed as a regular product — no serial, like every laptop in this shop.</p><div class="grid g2">
     ${field('Sale price', inp('price', o.suggested_price ?? '', 'type="number" min="0.01" step="0.01" required placeholder="e.g. 899"'))}
@@ -1703,10 +1729,13 @@ function supplierSearchUrl(item, supplier) {
 }
 async function pageItem(el, id) {
   const i = await GET('/items/' + id);
-  el.innerHTML = pageTop(esc(i.name), `${i.kind !== 'service' ? `<span class="supfind"><button class="btn" id="supfind">Find on supplier ▾</button><span class="supmenu" id="supmenu" hidden>${SUPPLIER_SEARCH.map((s) => `<a target="_blank" rel="noopener" href="${esc(supplierSearchUrl(i, s))}">${esc(s.name)} ↗</a>`).join('')}</span></span>` : ''}${i.kind === 'device' || i.category === 'Laptop' ? `<button class="btn" id="dlabel">Print label</button><button class="btn" id="dllabel">Download label</button>` : ''}${isRole('manager') ? `<button class="btn" id="adj">Adjust stock</button><button class="btn" id="ser">Add serials</button><button class="btn" id="edit">Edit</button><button class="btn danger" id="del">Archive</button>` : ''}`) + `
+  el.innerHTML = pageTop(esc(i.name), `${i.kind !== 'service' ? `<span class="supfind"><button class="btn" id="supfind">Find on supplier ▾</button><span class="supmenu" id="supmenu" hidden>${SUPPLIER_SEARCH.map((s) => `<a target="_blank" rel="noopener" href="${esc(supplierSearchUrl(i, s))}">${esc(s.name)} ↗</a>`).join('')}</span></span>` : ''}${i.kind === 'device' || i.category === 'Laptop' ? `<button class="btn" id="dlabel">Print label</button><button class="btn" id="dllabel">Download label</button>` : ''}${isRole('manager') && (i.kind === 'device' || i.phone_order_id) ? `<button class="btn" id="addpart">Add part</button>` : ''}${isRole('manager') ? `<button class="btn" id="adj">Adjust stock</button><button class="btn" id="ser">Add serials</button><button class="btn" id="edit">Edit</button><button class="btn danger" id="del">Archive</button>` : ''}`) + `
   <div class="grid g4"><div class="card stat"><div class="n">${i.kind === 'service' ? '—' : i.stock}</div><div class="l">In stock${i.kind === 'device' || i.kind === 'service' ? '' : i.no_low_stock_alert ? ' (no low-stock alert)' : ` (alert at ${i.min_stock})`}</div></div>
     <div class="card stat"><div class="n">${money(i.price)}</div><div class="l">Price</div></div><div class="card stat"><div class="n">${money(i.cost)}</div><div class="l">Cost</div></div>
     <div class="card stat"><div class="n">${i.price ? Math.round(((i.price - i.cost) / i.price) * 100) : 0}%</div><div class="l">Margin</div></div></div>
+  ${i.kind === 'device' || i.phone_order_id || i.attached_parts.length ? `<div class="card" style="margin-top:14px"><h2>Parts added (refurb)</h2>
+  ${i.attached_parts.length ? `<table><tr><th>Part</th><th>Qty</th><th class="right">Unit cost</th><th class="right">Total</th><th>Added</th><th></th></tr>${i.attached_parts.map((p) => `<tr><td>${esc(p.part_name)}</td><td>${esc(p.qty)}</td><td class="right">${money(p.unit_cost)}</td><td class="right">${money(p.line_total)}</td><td class="small muted">${dt(p.created_at)}${p.user_name ? ' · ' + esc(p.user_name) : ''}</td><td class="right">${isRole('manager') ? `<button class="btn sm danger" data-unpart="${p.id}">Remove</button>` : ''}</td></tr>`).join('')}</table>
+  <table style="margin-top:8px"><tr><td class="muted">Purchase cost</td><td class="right">${money(i.cost - i.parts_total)}</td></tr><tr><td class="muted">Parts added</td><td class="right">${money(i.parts_total)}</td></tr><tr><td><b>Total cost</b></td><td class="right"><b>${money(i.cost)}</b></td></tr></table>` : '<div class="muted">No parts added yet. “Add part” takes a part out of inventory and adds its cost to this unit.</div>'}</div>` : ''}
   <div class="grid g2" style="margin-top:14px"><div class="card"><h2>Stock history</h2>${i.moves.length ? `<table>${i.moves.map((m) => `<tr><td>${dt(m.created_at)}</td><td>${esc(m.reason)} ${m.ref ? (m.reason === 'Received' ? `<button class="ordlink mono" data-order="${esc(m.ref)}" title="Open this supplier order">${esc(m.ref)}</button>` : m.invoice_id ? `<a class="ordlink mono" href="#/invoices/${m.invoice_id}" title="Open this invoice">${esc(m.ref)}</a>` : m.ticket_id ? `<a class="ordlink mono" href="#/tickets/${m.ticket_id}" title="Open this repair ticket">${esc(m.ref)}</a>` : `<span class="muted mono">${esc(m.ref)}</span>`) : ''}</td><td class="right"><b>${m.qty > 0 ? '+' : ''}${esc(m.qty)}</b></td></tr>`).join('')}</table>` : '<div class="muted">No movements.</div>'}</div>
   <div class="card"><h2>Details</h2><table><tr><td class="muted">SKU</td><td class="mono">${esc(i.sku)}</td></tr><tr><td class="muted">Barcode</td><td class="mono">${esc(i.barcode)}</td></tr><tr><td class="muted">Category</td><td>${esc(i.category)}</td></tr><tr><td class="muted">Subcategory</td><td>${esc(i.subcategory)}</td></tr><tr><td class="muted">Model</td><td>${esc(i.model)}</td></tr>${i.kind === 'device' ? `<tr><td class="muted">Brand</td><td>${esc(i.brand || '')}</td></tr><tr><td class="muted">Battery</td><td>${i.battery_pct === null || i.battery_pct === undefined ? '—' : esc(i.battery_pct) + '%'}</td></tr><tr><td class="muted">Grade</td><td>${esc(i.grade || '—')}</td></tr><tr><td class="muted">Color</td><td>${esc(i.color || '—')}</td></tr><tr><td class="muted">Storage</td><td>${esc(i.storage || '—')}</td></tr>` : ''}<tr><td class="muted">Supplier</td><td>${esc(i.supplier)} <span class="mono">${esc(i.supplier_sku)}</span></td></tr><tr><td class="muted">Taxable</td><td>${i.taxable ? 'Yes' : 'No'}</td></tr></table>
     ${i.serials.length ? `<h3 style="margin-top:12px">Serials / IMEIs</h3>${i.serials.map((s) => `<span class="pill mono${s.status === 'sold' ? ' bad' : ''}">${esc(s.serial)}${s.status === 'sold' ? ' · sold' : ''}</span>`).join(' ')}` : ''}</div></div>`;
@@ -1732,6 +1761,8 @@ async function pageItem(el, id) {
     const m = modal(`<h2>Add serial numbers / IMEIs</h2><form id="sf"><textarea name="s" placeholder="One per line" autofocus></textarea><button class="btn primary">Add</button></form>`);
     $('#sf', m).onsubmit = act(async (e) => { await POST(`/items/${id}/serials`, { serials: e.target.s.value.split('\n') }); closeModal(); pageItem(el, id); });
   };
+  if ($('#addpart')) $('#addpart').onclick = () => addPartModal((part_item_id, qty) => POST(`/items/${id}/parts`, { part_item_id, qty }), () => pageItem(el, id));
+  bindDetachParts(el, () => pageItem(el, id));
 }
 
 // ------------------------------------------------------------------ repair price list

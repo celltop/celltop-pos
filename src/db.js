@@ -240,6 +240,32 @@ const MIGRATIONS = [
     unit_seq INTEGER NOT NULL DEFAULT 1, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
   CREATE UNIQUE INDEX idx_phone_orders_unit ON phone_orders(source, order_ref, model, storage, color, unit_seq);
   `,
+  // Parts attached to a resale unit (owner, 2026-12-25 — the
+  // RepairDesk refurbishment flow he used before): a battery or a
+  // screen taken from inventory and put into a phone bought for
+  // resale. The part leaves stock at attach time (a stock move on
+  // the part), its unit cost is frozen on this row, and the unit's
+  // total cost becomes purchase price + attached parts — so the
+  // profit at sale time comes out of the device line alone, the
+  // part itself is never sold. A row is born on a phone order
+  // (phone_order_id) or straight on the stocked item (item_id);
+  // stock-in fills item_id on the order's rows so the list follows
+  // the device. Removing a row puts the part back in stock and
+  // takes its cost off the unit again.
+  `
+  CREATE TABLE attached_parts (
+    id INTEGER PRIMARY KEY,
+    phone_order_id INTEGER REFERENCES phone_orders(id),
+    item_id INTEGER REFERENCES items(id),
+    part_item_id INTEGER NOT NULL REFERENCES items(id),
+    part_name TEXT NOT NULL DEFAULT '',
+    qty REAL NOT NULL DEFAULT 1,
+    unit_cost REAL NOT NULL DEFAULT 0,
+    user_id INTEGER,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+  CREATE INDEX idx_attached_parts_order ON attached_parts(phone_order_id);
+  CREATE INDEX idx_attached_parts_item ON attached_parts(item_id);
+  `,
 ];
 
 function migrate() {

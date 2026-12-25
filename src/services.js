@@ -339,6 +339,12 @@ function getItem(id) {
     LEFT JOIN tickets tk ON tk.number = sm.ref AND sm.reason = 'Used in repair'
     WHERE sm.item_id = ? ORDER BY sm.id DESC LIMIT 50`, id);
   i.serials = all("SELECT * FROM serials WHERE item_id = ? ORDER BY id DESC LIMIT 200", id);
+  // Refurb detail: the parts put into this unit for resale. Their
+  // cost is already inside i.cost; parts_total splits it back out
+  // so the fiche can show purchase + parts = total cost.
+  i.attached_parts = attachedPartsFor({ item_id: id });
+  i.parts_total = attachedPartsTotal(i.attached_parts);
+  i.phone_order_id = get('SELECT id FROM phone_orders WHERE item_id = ?', id)?.id || null;
   return i;
 }
 // Unique devices: one unit, one serial. Grade is A (excellent), B (good)
@@ -823,6 +829,13 @@ function listPhoneOrders() {
     }).pop();
     if (twin) row.suggested_price = twin.price;
   }
+  // The refurb detail: parts already put into the unit, their total,
+  // and the unit's true cost (purchase price + parts).
+  for (const row of rows) {
+    row.parts = attachedPartsFor({ phone_order_id: row.id });
+    row.parts_total = attachedPartsTotal(row.parts);
+    row.total_cost = money(row.price_before_tax + row.parts_total);
+  }
   return rows;
 }
 function importPhoneOrders({ rows } = {}, actor) {
@@ -910,13 +923,18 @@ function addPhoneOrderToStock(id, { imei = '', battery_pct = null, grade = 'A', 
   if (!(salePrice > 0)) throw new AppError('Enter the sale price — a unit cannot go into stock at $0');
   const supplier = row.source === 'bestbuy' ? 'Best Buy' : '2nd Turn';
   return tx(() => {
+    // Parts attached before stock-in are part of the unit's cost:
+    // the device is created at purchase price + parts, and the
+    // attached-parts rows link to it so the list follows the unit.
+    const parts = attachedPartsFor({ phone_order_id: row.id });
+    const cost = money(row.price_before_tax + attachedPartsTotal(parts));
     let item;
     if (row.category === 'laptop') {
       // Laptops are ordinary products in this shop: specs in the
       // name, no serial, no low-stock alert. One unit, cost from the
       // order, stock-in through the usual creation (one move).
       const name = [row.model, row.storage].filter(Boolean).join(' · ');
-      item = saveItem({ kind: 'part', name, category: 'Laptop', model: row.model, cost: row.price_before_tax, price: salePrice, supplier, no_low_stock_alert: 1, stock: 1 }, null, actor);
+      item = saveItem({ kind: 'part', name, category: 'Laptop', model: row.model, cost, price: salePrice, supplier, no_low_stock_alert: 1, stock: 1 }, null, actor);
     } else {
       const serial = String(imei || '').trim();
       if (!serial) throw new AppError('IMEI is required');
@@ -925,9 +943,10 @@ function addPhoneOrderToStock(id, { imei = '', battery_pct = null, grade = 'A', 
         kind: 'device', brand, model, category: 'Phones', serial,
         grade: String(grade || 'A').toUpperCase(),
         battery_pct: (battery_pct === '' || battery_pct === null || battery_pct === undefined) ? null : battery_pct,
-        storage: row.storage, color: row.color, cost: row.price_before_tax, price: salePrice, supplier,
+        storage: row.storage, color: row.color, cost, price: salePrice, supplier,
       }, null, actor);
     }
+    if (parts.length) run('UPDATE attached_parts SET item_id = ? WHERE phone_order_id = ?', item.id, row.id);
     run('UPDATE phone_orders SET status = ?, item_id = ?, received_date = ? WHERE id = ?', 'en_stock', item.id, localToday(), id);
     audit(actor?.name, 'phone_orders.to_stock', `${row.model} (order ${row.order_ref}) → item ${item.id}`);
     return { ...get('SELECT * FROM phone_orders WHERE id = ?', id), item };
@@ -946,6 +965,102 @@ function updatePhoneOrder(id, data = {}) {
   if ('note' in data) { sets.push('note = ?'); vals.push(data.note ? String(data.note) : null); }
   if (sets.length) run(`UPDATE phone_orders SET ${sets.join(', ')} WHERE id = ?`, ...vals, id);
   return get('SELECT * FROM phone_orders WHERE id = ?', id);
+}
+// Parts attached to a resale unit (owner, 2026-12-25 — the
+// refurbishment flow he knew from RepairDesk): a phone bought for
+// resale often needs a battery or a screen before it can be sold.
+// Attaching a part takes it out of inventory at once (a stock move
+// on the part, its ref naming the unit it went into) and freezes
+// the part's unit cost on the attached-parts row; the unit's total
+// cost is then purchase price + parts. Before stock-in the rows
+// hang on the phone order; "Add to stock" creates the device at
+// that total cost and links the rows to it, and from then on each
+// attach or removal moves the stocked item's cost directly. The
+// part is never an invoice line: at sale time the device line's
+// cost is snapshotted from the item, parts included, so Reports
+// and Daily profit come out right with no double counting.
+function attachedPartsFor({ phone_order_id = null, item_id = null } = {}) {
+  const byOrder = phone_order_id !== null && phone_order_id !== undefined;
+  const rows = all(`SELECT ap.*, u.name AS user_name FROM attached_parts ap
+    LEFT JOIN users u ON u.id = ap.user_id
+    WHERE ${byOrder ? 'ap.phone_order_id = ?' : 'ap.item_id = ?'} ORDER BY ap.id`, byOrder ? phone_order_id : item_id);
+  return rows.map((p) => ({ ...p, line_total: money(p.qty * p.unit_cost) }));
+}
+const attachedPartsTotal = (list) => money((list || []).reduce((s, p) => s + p.qty * p.unit_cost, 0));
+// The ref a refurb stock move carries: the unit the part went into,
+// named by its serial when it has one (a device), else by its order.
+function refurbRef(order, item) {
+  if (item && item.kind === 'device') {
+    const s = get('SELECT serial FROM serials WHERE item_id = ? ORDER BY id LIMIT 1', item.id);
+    if (s && s.serial) return s.serial;
+  }
+  if (order) return `${order.model} (${order.source === 'bestbuy' ? 'Best Buy' : '2nd Turn'} order ${order.order_ref})`;
+  return item ? item.name : '';
+}
+// A sold unit is closed: no part goes in (its cost is already frozen
+// on the sale invoice) and none comes back out either.
+function assertUnitNotSold(item) {
+  if (!item) return;
+  if (item.kind === 'device') {
+    const s = get('SELECT status FROM serials WHERE item_id = ? ORDER BY id LIMIT 1', item.id);
+    if (s && s.status !== 'in_stock') throw new AppError('This device is already sold');
+  } else if (!(item.stock > 0)) {
+    // A phone-order laptop is a one-unit product: no stock left means it sold.
+    throw new AppError('This unit is already sold');
+  }
+}
+function attachPart({ phone_order_id = null, item_id = null, part_item_id, qty = 1 } = {}, actor) {
+  return tx(() => {
+    let order = null;
+    if (phone_order_id !== null && phone_order_id !== undefined) {
+      order = get('SELECT * FROM phone_orders WHERE id = ?', phone_order_id);
+      if (!order) throw notFound('Phone order');
+      if (item_id === null || item_id === undefined) item_id = order.item_id;
+    }
+    let item = null;
+    if (item_id !== null && item_id !== undefined) {
+      item = get('SELECT * FROM items WHERE id = ?', item_id);
+      if (!item || !item.active) throw notFound('Item');
+      if (!order) order = get('SELECT * FROM phone_orders WHERE item_id = ?', item.id) || null;
+    }
+    if (!order && !item) throw new AppError('Say which unit the part goes into');
+    // The unit must be a resale unit: a device, or the item a phone
+    // order created (a laptop is an ordinary product, but it is one
+    // physical unit all the same).
+    if (item && item.kind !== 'device' && !order) throw new AppError('Parts can only be added to a device or a phone order unit');
+    assertUnitNotSold(item);
+    const part = get('SELECT * FROM items WHERE id = ?', part_item_id);
+    if (!part || !part.active) throw notFound('Part');
+    if (item && part.id === item.id) throw new AppError('A unit cannot be its own part');
+    if (part.kind === 'device' || part.kind === 'service') throw new AppError('Pick a part from inventory — a device or a service cannot be used as a part');
+    const q = posQty(qty);
+    if (part.stock < q) throw new AppError(`Not enough stock for ${part.name} — ${part.stock} on hand`);
+    const unit_cost = money(part.cost); // frozen here: a later cost edit on the part never rewrites this unit's cost
+    const ref = refurbRef(order, item);
+    adjustStock({ item_id: part.id, qty: -q, reason: 'Used in refurb', ref }, actor);
+    const r = run('INSERT INTO attached_parts (phone_order_id, item_id, part_item_id, part_name, qty, unit_cost, user_id) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      order ? order.id : null, item ? item.id : null, part.id, part.name, q, unit_cost, actor?.id || null);
+    if (item) run('UPDATE items SET cost = ? WHERE id = ?', money(item.cost + q * unit_cost), item.id);
+    audit(actor?.name, 'refurb.attach', `${part.name} ×${q} @ ${unit_cost} → ${ref}`);
+    const row = get('SELECT * FROM attached_parts WHERE id = ?', Number(r.lastInsertRowid));
+    return { ...row, line_total: money(row.qty * row.unit_cost) };
+  });
+}
+function detachPart(id, actor) {
+  return tx(() => {
+    const row = get('SELECT * FROM attached_parts WHERE id = ?', id);
+    if (!row) throw notFound('Attached part');
+    const order = row.phone_order_id ? get('SELECT * FROM phone_orders WHERE id = ?', row.phone_order_id) : null;
+    const itemId = row.item_id || (order && order.item_id) || null;
+    const item = itemId ? get('SELECT * FROM items WHERE id = ?', itemId) : null;
+    assertUnitNotSold(item);
+    const ref = refurbRef(order, item);
+    adjustStock({ item_id: row.part_item_id, qty: row.qty, reason: 'Refurb return', ref }, actor);
+    if (item) run('UPDATE items SET cost = ? WHERE id = ?', Math.max(0, money(item.cost - row.qty * row.unit_cost)), item.id);
+    run('DELETE FROM attached_parts WHERE id = ?', row.id);
+    audit(actor?.name, 'refurb.detach', `${row.part_name} ×${row.qty} @ ${row.unit_cost} ← ${ref}`);
+    return { ok: true };
+  });
 }
 function stockCount({ counts } = {}, actor) {
   if (!Array.isArray(counts)) throw new AppError('counts must be a list of { item_id, counted }');
@@ -2251,7 +2366,7 @@ function dashboard() {
 
 module.exports = {
   friendlyError, importItems, importSupplierOrder, receiveSupplierInvoice, saveReceptionItem, listSupplierOrders, getSupplierOrder, listPendingItems, dismissPendingItem, createItemFromPending, cleanPendingName,
-  listPhoneOrders, importPhoneOrders, addPhoneOrderToStock, updatePhoneOrder,
+  listPhoneOrders, importPhoneOrders, addPhoneOrderToStock, updatePhoneOrder, attachPart, detachPart,
   AppError, getSettings, updateSettings, getTaxes, DEFAULT_SETTINGS, audit,
   searchCustomers, getCustomer, saveCustomer, addStoreCredit,
   searchItems, getItem, saveItem, deleteItem, adjustStock, setItemOnOrder, stockCount, addSerials,
