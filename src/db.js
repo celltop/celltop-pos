@@ -266,6 +266,13 @@ const MIGRATIONS = [
   CREATE INDEX idx_attached_parts_order ON attached_parts(phone_order_id);
   CREATE INDEX idx_attached_parts_item ON attached_parts(item_id);
   `,
+  // "Create ticket" on the Appointments page turns an appointment
+  // into its repair ticket; the ticket created from it is remembered
+  // here so the page can link to it and a second click can never
+  // create a duplicate.
+  `
+  ALTER TABLE appointments ADD COLUMN ticket_id INTEGER REFERENCES tickets(id);
+  `,
 ];
 
 function migrate() {

@@ -341,6 +341,45 @@ test('setup, tickets, inventory, invoices, MCP', async (t) => {
   });
 });
 
+test('appointment "Create ticket" creates the repair ticket pre-filled, once only', async () => {
+  // Booked the way the Amelia sync books it: no customer_id, the
+  // service as the title, the customer's email in the notes.
+  const appt = (await call('POST', '/api/appointments', {
+    name: 'Camille Gaumond', phone: '', starts_at: '2030-06-15T14:30', minutes: 30,
+    title: 'Battery Replacement iPhone 13 Pro', notes: 'camille@example.com', source: 'amelia',
+  })).body;
+  assert.equal(appt.ticket_id, null);
+
+  const r = await call('POST', `/api/appointments/${appt.id}/create-ticket`);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.status, 'done');
+  assert.ok(r.body.ticket_id, 'appointment must remember its ticket');
+  assert.match(r.body.ticket_number, /^T-\d+/);
+
+  // The ticket carries the appointment's title as its issue — the
+  // problem text is never retyped — and belongs to a customer created
+  // from the appointment's name, email lifted from the notes.
+  const tk = (await call('GET', `/api/tickets/${r.body.ticket_id}`)).body;
+  assert.equal(tk.issue, 'Battery Replacement iPhone 13 Pro');
+  assert.equal(tk.customer_name, 'Camille Gaumond');
+  assert.equal(tk.customer_email, 'camille@example.com');
+
+  // The list feeds the page the ticket number, so it can link to it.
+  const list = (await call('GET', '/api/appointments?from=2030-06-15&to=2030-06-15')).body;
+  const row = list.find((a) => a.id === appt.id);
+  assert.equal(row.ticket_id, tk.id);
+  assert.equal(row.ticket_number, tk.number);
+
+  // A second click is refused and creates no second ticket.
+  const again = await call('POST', `/api/appointments/${appt.id}/create-ticket`);
+  assert.equal(again.status, 400);
+  const cust = (await call('GET', `/api/customers/${tk.customer_id}`)).body;
+  assert.equal(cust.tickets.length, 1);
+
+  // Unknown appointment: 404, nothing created.
+  assert.equal((await call('POST', '/api/appointments/999999/create-ticket')).status, 404);
+});
+
 // The 80 mm receipt is client-side only, so this test pulls the receipt80
 // builder out of public/app.js and runs it with stubbed helpers, instead of
 // going through HTTP. It fails if the builder or its print rule is missing.

@@ -1935,8 +1935,9 @@ function partsOrderList() {
 
 // ---------------------------------------------------------------- appointments
 function listAppointments({ from = '', to = '' } = {}) {
-  return all(`SELECT a.*, COALESCE(c.first_name || ' ' || c.last_name, a.name) AS customer_name, COALESCE(c.phone, a.phone) AS customer_phone
+  return all(`SELECT a.*, t.number AS ticket_number, COALESCE(c.first_name || ' ' || c.last_name, a.name) AS customer_name, COALESCE(c.phone, a.phone) AS customer_phone
               FROM appointments a LEFT JOIN customers c ON c.id = a.customer_id
+              LEFT JOIN tickets t ON t.id = a.ticket_id
               WHERE (? = '' OR date(a.starts_at) >= ?) AND (? = '' OR date(a.starts_at) <= ?) AND a.status <> 'cancelled'
               ORDER BY a.starts_at`, dateOnly(from), dateOnly(from), dateOnly(to), dateOnly(to));
 }
@@ -1960,6 +1961,38 @@ function updateAppointment(id, data) {
   const f = ['starts_at', 'minutes', 'title', 'notes', 'status'].filter((k) => k in data);
   if (f.length) run(`UPDATE appointments SET ${f.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`, ...f.map((k) => data[k]), id);
   return get('SELECT * FROM appointments WHERE id = ?', id);
+}
+// "Create ticket" on the Appointments page: the appointment already
+// carries what the ticket needs — the customer, and the problem: its
+// title IS the service booked (an Amelia booking's title is e.g.
+// "Battery Replacement iPhone 13 Pro"), so the owner never retypes
+// it. The ticket is created pre-filled and the appointment is marked
+// done in the same step; ticket_id on the appointment is the guard,
+// so one appointment can only ever produce one ticket.
+function createTicketFromAppointment(id, actor) {
+  const appt = get('SELECT * FROM appointments WHERE id = ?', id);
+  if (!appt) throw notFound('Appointment');
+  if (appt.ticket_id) throw new AppError('A ticket was already created for this appointment');
+  return tx(() => {
+    let customerId = appt.customer_id;
+    if (!customerId && appt.phone) {
+      customerId = get("SELECT id FROM customers WHERE replace(phone,'-','') = replace(?,'-','')", appt.phone)?.id || null;
+    }
+    if (!customerId) {
+      const name = String(appt.name || '').trim();
+      if (!name) throw new AppError('This appointment has no customer name — add one before creating the ticket');
+      const parts = name.split(/\s+/);
+      // Amelia puts the customer's email in the appointment notes;
+      // keep it on the new customer record when it is there.
+      const email = (String(appt.notes || '').match(/[\w.+-]+@[\w-]+(\.[\w-]+)+/) || [''])[0];
+      customerId = saveCustomer({ first_name: parts[0], last_name: parts.slice(1).join(' '), phone: appt.phone || '', email }).id;
+    }
+    const ticket = createTicket({ customer_id: customerId, issue: appt.title || '' }, actor);
+    if (String(appt.notes || '').trim()) addNote({ ticket_id: ticket.id, type: 'internal', body: `From the appointment notes: ${appt.notes}` }, actor);
+    run("UPDATE appointments SET status = 'done', ticket_id = ? WHERE id = ?", ticket.id, id);
+    audit(actor?.name, 'appointment.create_ticket', `${ticket.number} from appointment ${id}`);
+    return { ...get('SELECT * FROM appointments WHERE id = ?', id), ticket_number: ticket.number };
+  });
 }
 
 // ---------------------------------------------------------------- time clock
@@ -2376,6 +2409,6 @@ module.exports = {
   addDeposit, removeDeposit, ticketTimer, addManualTime, runningTimer, emit, WEBHOOK_EVENTS,
   createInvoice, getInvoice, listInvoices, recordPayment, voidInvoice, setInvoiceDate, setInvoiceLineCost, calcTotals,
   listPOs, getPO, createPO, setPOStatus, receivePO, partsOrderList,
-  listAppointments, bookAppointment, updateAppointment, clock, clockStatus,
+  listAppointments, bookAppointment, updateAppointment, createTicketFromAppointment, clock, clockStatus,
   report, dailyTable, dashboard, localToday, defaultSupplier,
 };

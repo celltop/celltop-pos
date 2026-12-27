@@ -146,6 +146,7 @@ add('GET', '/parts-order-list', 'tech', () => S.partsOrderList());
 add('GET', '/appointments', 'tech', (c) => S.listAppointments(c.query));
 add('POST', '/appointments', 'tech', (c) => S.bookAppointment(c.body, c.user));
 add('PUT', '/appointments/:id', 'tech', (c) => S.updateAppointment(c.id, c.body));
+add('POST', '/appointments/:id/create-ticket', 'tech', (c) => S.createTicketFromAppointment(c.id, c.user));
 
 add('GET', '/reports', 'manager', (c) => S.report(c.query));
 add('GET', '/daily', 'manager', (c) => S.dailyTable(c.query));
