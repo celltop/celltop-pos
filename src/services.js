@@ -1962,6 +1962,92 @@ function updateAppointment(id, data) {
   if (f.length) run(`UPDATE appointments SET ${f.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`, ...f.map((k) => data[k]), id);
   return get('SELECT * FROM appointments WHERE id = ?', id);
 }
+// An Amelia title is "<service> <model>" ("Screen Repair Econo
+// Pixel 8"). The model is the price list's own model name sitting at
+// the end of the title, so the ticket can also be pre-filled with the
+// brand, model, repair type and estimate of the matching price line
+// instead of leaving the owner to fill them in at the counter.
+// Matching is strict — longest model name that ends the title, the
+// service's own tier word for screens — and anything that does not
+// match stays empty: a price is never guessed.
+const normTitleText = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+// The repair family a booked service belongs to, from its wording.
+// `type` is the ticket repair-type label it ticks. Screen services
+// also carry a tier: Amelia still says "Econo" for what the price
+// list calls Standard since the 2026-12-23 rename.
+function appointmentServiceFamily(service) {
+  const s = normTitleText(service);
+  if (/screen|ecran/.test(s)) {
+    const tier = /econo/.test(s) ? 'Standard' : /premium/.test(s) ? 'Premium' : /genuine/.test(s) ? 'Genuine' : null;
+    return { key: 'screen', type: 'Screen replacement', tier };
+  }
+  if (/batter/.test(s)) return { key: 'battery', type: 'Battery replacement' };
+  if (/back glass|vitre/.test(s)) return { key: 'backglass', type: 'Back glass' };
+  if (/charg/.test(s)) return { key: 'charging', type: 'Charging port' };
+  if (/camera/.test(s)) {
+    const sub = /front/.test(s) ? 'front' : /rear|back/.test(s) ? 'rear' : '';
+    return { key: 'camera', type: 'Camera', sub };
+  }
+  if (/water|eau/.test(s)) return { key: 'water', type: 'Water damage' };
+  if (/data|donnee/.test(s)) return { key: 'data', type: 'Data recovery' };
+  if (/diagnos|evaluat/.test(s)) return { key: 'diagnostics', type: 'Diagnostics' };
+  if (/software|logiciel/.test(s)) return { key: 'software', type: 'Software' };
+  if (/audio/.test(s)) return { key: 'audio', type: 'Other' }; // no Audio checkbox on tickets
+  return { key: 'other', type: 'Other' };
+}
+// The price line for one device that a family points at, or null.
+// Candidate names are the price list's own repair names. For screens
+// the tier decides exactly: a model can carry a legacy untiered
+// "Screen replacement" line next to its tiered ones (old iPhones),
+// so an untiered line is only used when it is the model's only
+// screen line — never as a stand-in for a named tier.
+function appointmentPriceLine(lines, fam) {
+  const byRepair = new Map(lines.map((l) => [l.repair, l]));
+  const pick = (...names) => { for (const n of names) if (byRepair.has(n)) return byRepair.get(n); return null; };
+  switch (fam.key) {
+    case 'screen': {
+      if (fam.tier) return pick(`Screen replacement ${fam.tier}`);
+      const screens = lines.filter((l) => l.repair.startsWith('Screen replacement'));
+      return screens.length === 1 ? screens[0] : null;
+    }
+    case 'battery': return pick('Battery replacement');
+    case 'charging': return pick('Charging port repair', 'Charging port');
+    case 'backglass': return pick('Back glass replacement', 'Back glass');
+    case 'camera': {
+      if (fam.sub === 'front') return pick('Front camera', 'Camera repair');
+      if (fam.sub === 'rear') return pick('Rear camera', 'Camera repair');
+      const direct = pick('Camera repair');
+      if (direct) return direct;
+      const cams = lines.filter((l) => l.repair === 'Front camera' || l.repair === 'Rear camera');
+      return cams.length === 1 ? cams[0] : null;
+    }
+    case 'water': return pick('Water damage repair', 'Water damage');
+    case 'data': return pick('Data recovery');
+    case 'diagnostics': return pick('Evaluation', 'Diagnostics', 'Diagnostic');
+    case 'audio': return pick('Audio repair');
+    case 'other': return pick('Other repair');
+    default: return null; // software: the price list has no such lines
+  }
+}
+// { brand, model, repairType, line } for an appointment title, or
+// null when no price-list model ends the title.
+function appointmentTicketPrefill(title) {
+  const t = normTitleText(title);
+  if (!t) return null;
+  let best = null;
+  for (const p of all('SELECT DISTINCT brand, model FROM price_list ORDER BY brand, model')) {
+    const m = normTitleText(p.model);
+    if (!m || !t.endsWith(m)) continue;
+    const cut = t.length - m.length;
+    if (cut <= 0 || t[cut - 1] !== ' ') continue; // whole word, with a service before it
+    if (!best || m.length > best.len) best = { brand: p.brand, model: p.model, len: m.length, service: t.slice(0, cut).trim() };
+  }
+  if (!best) return null;
+  const fam = appointmentServiceFamily(best.service);
+  const lines = all('SELECT * FROM price_list WHERE brand = ? AND model = ?', best.brand, best.model);
+  return { brand: best.brand, model: best.model, repairType: fam.type, line: appointmentPriceLine(lines, fam) };
+}
+
 // "Create ticket" on the Appointments page: the appointment already
 // carries what the ticket needs — the customer, and the problem: its
 // title IS the service booked (an Amelia booking's title is e.g.
@@ -1987,7 +2073,21 @@ function createTicketFromAppointment(id, actor) {
       const email = (String(appt.notes || '').match(/[\w.+-]+@[\w-]+(\.[\w-]+)+/) || [''])[0];
       customerId = saveCustomer({ first_name: parts[0], last_name: parts.slice(1).join(' '), phone: appt.phone || '', email }).id;
     }
-    const ticket = createTicket({ customer_id: customerId, issue: appt.title || '' }, actor);
+    // Pre-fill brand, model, repair type and estimate from the price
+    // list when the title names a device it knows (see
+    // appointmentTicketPrefill). No match: exactly the old behaviour.
+    const prefill = appointmentTicketPrefill(appt.title);
+    const ticketData = { customer_id: customerId, issue: appt.title || '' };
+    if (prefill) {
+      ticketData.brand = prefill.brand;
+      ticketData.model = prefill.model;
+      ticketData.repair_types = [prefill.repairType];
+      if (prefill.line) {
+        ticketData.estimate = prefill.line.price;
+        ticketData.warranty_days = prefill.line.warranty_days;
+      }
+    }
+    const ticket = createTicket(ticketData, actor);
     if (String(appt.notes || '').trim()) addNote({ ticket_id: ticket.id, type: 'internal', body: `From the appointment notes: ${appt.notes}` }, actor);
     run("UPDATE appointments SET status = 'done', ticket_id = ? WHERE id = ?", ticket.id, id);
     audit(actor?.name, 'appointment.create_ticket', `${ticket.number} from appointment ${id}`);

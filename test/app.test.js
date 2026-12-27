@@ -380,6 +380,74 @@ test('appointment "Create ticket" creates the repair ticket pre-filled, once onl
   assert.equal((await call('POST', '/api/appointments/999999/create-ticket')).status, 404);
 });
 
+test('appointment "Create ticket" pre-fills brand, model, repair type and estimate from the price list', async () => {
+  // Price fixtures mirroring the shop's real list. A line that is
+  // already there is reused (the Cloudflare test instance is shared
+  // between files and reruns) instead of piling up duplicates, and
+  // the assertions read the line's own values back.
+  const ensurePrice = async (brand, model, repair, price, warranty_days) => {
+    const rows = (await call('GET', '/api/prices')).body;
+    const found = rows.find((p) => p.brand === brand && p.model === model && p.repair === repair);
+    if (found) return found;
+    return (await call('POST', '/api/prices', { brand, model, repair, price, minutes: 30, warranty_days })).body;
+  };
+  const pixelStd = await ensurePrice('Google', 'Pixel 8', 'Screen replacement Standard', 162.99, 90);
+  await ensurePrice('Google', 'Pixel 8', 'Screen replacement Genuine', 369.99, 180);
+  const pixelProStd = await ensurePrice('Google', 'Pixel 8 Pro', 'Screen replacement Standard', 160.99, 90);
+  const iphoneBatt = await ensurePrice('Apple', 'iPhone 13 Pro', 'Battery replacement', 129, 365);
+
+  const book = async (title, name) => (await call('POST', '/api/appointments', {
+    name, phone: '', starts_at: '2030-06-16T10:00', minutes: 30, title, notes: '', source: 'amelia',
+  })).body;
+  const createFor = async (appt) => {
+    const r = await call('POST', `/api/appointments/${appt.id}/create-ticket`);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    return (await call('GET', `/api/tickets/${r.body.ticket_id}`)).body;
+  };
+
+  // Case A: Amelia's "Econo" is the price list's "Standard" tier —
+  // the Standard line fills the ticket, not the Genuine one.
+  const tkA = await createFor(await book('Screen Repair Econo Pixel 8', 'Test Prefill A'));
+  assert.equal(tkA.brand, 'Google');
+  assert.equal(tkA.model, 'Pixel 8');
+  assert.deepEqual(tkA.repair_types, ['Screen replacement']);
+  assert.equal(tkA.estimate, pixelStd.price);
+  assert.equal(tkA.warranty_days, pixelStd.warranty_days);
+  assert.equal(tkA.issue, 'Screen Repair Econo Pixel 8');
+
+  // A longer model name gets its own line, not the shorter model's.
+  const tkA2 = await createFor(await book('Screen Repair Econo Pixel 8 Pro', 'Test Prefill A2'));
+  assert.equal(tkA2.brand, 'Google');
+  assert.equal(tkA2.model, 'Pixel 8 Pro');
+  assert.equal(tkA2.estimate, pixelProStd.price);
+  assert.equal(tkA2.warranty_days, pixelProStd.warranty_days);
+
+  // Case B: battery — brand, model, type and the battery line's price.
+  const tkB = await createFor(await book('Battery Replacement iPhone 13 Pro', 'Test Prefill B'));
+  assert.equal(tkB.brand, 'Apple');
+  assert.equal(tkB.model, 'iPhone 13 Pro');
+  assert.deepEqual(tkB.repair_types, ['Battery replacement']);
+  assert.equal(tkB.estimate, iphoneBatt.price);
+  assert.equal(tkB.warranty_days, iphoneBatt.warranty_days);
+
+  // Family recognised and model matched, but the price list has no
+  // line for that repair on this model: brand, model and type are
+  // filled, the estimate stays at 0 — never a guessed price.
+  const tkD = await createFor(await book('Charging Port Repair Pixel 8', 'Test Prefill D'));
+  assert.equal(tkD.brand, 'Google');
+  assert.equal(tkD.model, 'Pixel 8');
+  assert.deepEqual(tkD.repair_types, ['Charging port']);
+  assert.equal(tkD.estimate, 0);
+
+  // Case C: no model in the title that the price list knows — the
+  // ticket is exactly what Create ticket produced before pre-fill.
+  const tkC = await createFor(await book('Battery Replacement Nokia 3310', 'Test Prefill C'));
+  assert.equal(tkC.brand, '');
+  assert.equal(tkC.model, '');
+  assert.deepEqual(tkC.repair_types, []);
+  assert.equal(tkC.estimate, 0);
+});
+
 // The 80 mm receipt is client-side only, so this test pulls the receipt80
 // builder out of public/app.js and runs it with stubbed helpers, instead of
 // going through HTTP. It fails if the builder or its print rule is missing.
