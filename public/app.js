@@ -1237,13 +1237,20 @@ async function pageSupplierOrders(el) {
 // Purolator PIN, 16 digits is Canada Post — and anything else (a
 // seller's own shipment number, say) stays plain text rather than
 // a link that points at the wrong carrier.
-function trackingLinks(tracking) {
+function trackingLinks(tracking, pickId) {
   const pins = String(tracking || '').split(',').map((s) => s.trim()).filter(Boolean);
   if (!pins.length) return '—';
   return pins.map((pin) => {
-    if (/^5\d{11}$/.test(pin)) return `<a class="track-link" href="https://www.purolator.com/en/shipping/tracker?pins=${encodeURIComponent(pin)}" target="_blank" rel="noopener">${esc(pin)}</a>`;
-    if (/^\d{16}$/.test(pin)) return `<a class="track-link" href="https://www.canadapost-postescanada.ca/track-reperage/en#/search?searchFor=${encodeURIComponent(pin)}" target="_blank" rel="noopener">${esc(pin)}</a>`;
-    return `<span class="track-link">${esc(pin)}</span>`;
+    let link;
+    if (/^5\d{11}$/.test(pin)) link = `<a class="track-link" href="https://www.purolator.com/en/shipping/tracker?pins=${encodeURIComponent(pin)}" target="_blank" rel="noopener">${esc(pin)}</a>`;
+    else if (/^\d{16}$/.test(pin)) link = `<a class="track-link" href="https://www.canadapost-postescanada.ca/track-reperage/en#/search?searchFor=${encodeURIComponent(pin)}" target="_blank" rel="noopener">${esc(pin)}</a>`;
+    else link = `<span class="track-link">${esc(pin)}</span>`;
+    // With several candidate numbers on the row, each one also gets
+    // a ✓ button (owner, 2026-12-30): clicking it — not the number,
+    // which stays a link to the carrier — makes that number the
+    // row's only tracking and takes it off the order's other rows.
+    if (pickId && pins.length > 1) return `<span class="track-row">${link} <button class="btn sm" data-picktrack="${pickId}" data-pin="${esc(pin)}" title="This is the right tracking for this unit">✓</button></span>`;
+    return link;
   }).join('');
 }
 // Refurb part picker (owner, 2026-12-25): a part for a resale unit,
@@ -1283,12 +1290,12 @@ async function pagePhoneOrders(el) {
   const rows = await GET('/phone-orders');
   const transit = rows.filter((o) => o.status !== 'en_stock').length;
   el.innerHTML = pageTop('Phone Orders') + `
-  <div class="card"><p class="small muted" style="margin-top:0">Phones, laptops and watches ordered from Best Buy and 2nd Turn — one row per unit, newest purchase first. ${transit} in transit · ${rows.length - transit} in stock. Prices are before tax. When a unit arrives, “Add to stock” creates it in Inventory at that cost — you set its sale price as you stock it in. If a unit needs a battery or a screen before it can be sold, “Add part” takes the part out of inventory and adds its cost to the unit.</p>
+  <div class="card"><p class="small muted" style="margin-top:0">Phones, laptops and watches ordered from Best Buy and 2nd Turn — one row per unit, newest purchase first. ${transit} in transit · ${rows.length - transit} in stock. Prices are before tax. When a unit arrives, “Add to stock” creates it in Inventory at that cost — you set its sale price as you stock it in. If a unit needs a battery or a screen before it can be sold, “Add part” takes the part out of inventory and adds its cost to the unit. When a row carries several tracking numbers and the parcel arrives, click ✓ next to the right one: the row keeps only that number, and it comes off the other rows of the order.</p>
   ${rows.length ? `<div class="table-wrap"><table><tr><th>Model</th><th>Purchase date</th><th>Tracking</th><th class="right">Price before tax</th><th>Received date</th><th>Storage</th><th>Color</th><th></th></tr>
   ${rows.map((o) => `<tr>
     <td><b>${esc(o.model)}</b><div class="small muted">${o.source === 'bestbuy' ? 'Best Buy' : '2nd Turn'} · Order ${esc(o.order_ref)}</div>${o.note ? `<div class="small">${esc(o.note)}</div>` : ''}${o.parts && o.parts.length ? `<div class="small" style="margin-top:4px">Parts added:${o.parts.map((p) => `<div>· ${esc(p.part_name)} ×${esc(p.qty)} — ${money(p.line_total)} <button class="btn sm danger" data-unpart="${p.id}">Remove</button></div>`).join('')}<div><b>Total cost ${money(o.total_cost)}</b> <span class="muted">(price ${money(o.price_before_tax)} + parts ${money(o.parts_total)})</span></div></div>` : ''}</td>
     <td>${o.purchase_date ? d(o.purchase_date) : '—'}</td>
-    <td class="mono small">${trackingLinks(o.tracking)}</td>
+    <td class="mono small">${trackingLinks(o.tracking, o.id)}</td>
     <td class="right">${money(o.price_before_tax)}</td>
     <td><input type="date" data-recv="${o.id}" value="${esc(o.received_date || '')}" aria-label="Received date"></td>
     <td>${esc(o.storage || '—')}</td>
@@ -1297,6 +1304,14 @@ async function pagePhoneOrders(el) {
   </tr>`).join('')}</table></div>` : '<div class="empty">No phone orders yet.</div>'}
   </div>`;
   el.querySelectorAll('[data-recv]').forEach((inp) => (inp.onchange = act(async () => { await PUT('/phone-orders/' + inp.dataset.recv, { received_date: inp.value || null }); toast('Received date saved'); })));
+  el.querySelectorAll('[data-picktrack]').forEach((b) => (b.onclick = act(async () => {
+    const o = rows.find((x) => x.id === Number(b.dataset.picktrack));
+    const pin = b.dataset.pin;
+    if (!confirm(`Make ${pin} the tracking for this ${o ? o.model : 'unit'}?\nThe other numbers come off this row, and ${pin} comes off the other rows of order ${o ? o.order_ref : ''}.`)) return;
+    await POST(`/phone-orders/${b.dataset.picktrack}/confirm-tracking`, { tracking: pin });
+    toast('Tracking confirmed — ' + pin);
+    pagePhoneOrders(el);
+  })));
   el.querySelectorAll('[data-stock]').forEach((b) => (b.onclick = () => phoneOrderStockModal(el, rows.find((o) => o.id === Number(b.dataset.stock)))));
   el.querySelectorAll('[data-addpart]').forEach((b) => (b.onclick = () => addPartModal((part_item_id, qty) => POST(`/phone-orders/${b.dataset.addpart}/parts`, { part_item_id, qty }), () => pagePhoneOrders(el))));
   bindDetachParts(el, () => pagePhoneOrders(el));

@@ -321,7 +321,7 @@ test('import updates status, received date, item link, tracking and note of one 
 // string on one wide line.
 test('tracking numbers render stacked, one per line, each linking to its own carrier', () => {
   const js = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
-  const start = js.indexOf('function trackingLinks(tracking) {');
+  const start = js.indexOf('function trackingLinks(tracking, pickId) {');
   assert.notEqual(start, -1, 'trackingLinks missing from public/app.js');
   let depth = 0; let end = -1;
   for (let k = start; k < js.length; k++) {
@@ -357,7 +357,7 @@ test('tracking numbers render stacked, one per line, each linking to its own car
   assert.equal(trackingLinks(null), '—');
   assert.equal(trackingLinks(' , '), '—', 'blank entries are dropped');
   // The page cell uses the renderer, and the links stack via CSS.
-  assert.ok(js.includes('${trackingLinks(o.tracking)}'), 'the Phone Orders cell renders through trackingLinks');
+  assert.ok(js.includes('${trackingLinks(o.tracking, o.id)}'), 'the Phone Orders cell renders through trackingLinks');
   const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.css'), 'utf8');
   assert.match(css, /\.track-link\s*\{\s*display:\s*block/, 'tracking links stack one per line');
 });

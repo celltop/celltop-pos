@@ -966,6 +966,34 @@ function updatePhoneOrder(id, data = {}) {
   if (sets.length) run(`UPDATE phone_orders SET ${sets.join(', ')} WHERE id = ?`, ...vals, id);
   return get('SELECT * FROM phone_orders WHERE id = ?', id);
 }
+// Confirming a unit's real tracking number (owner, 2026-12-30): a
+// multi-parcel order starts with every parcel number stacked on
+// every row, because the seller never says which phone is in which
+// parcel. As each parcel arrives the owner picks the right number
+// on that unit's row: the row keeps only that number, and the same
+// number comes off every other row of the order — a parcel belongs
+// to exactly one phone, so the lists shrink until each row carries
+// its own single number.
+function confirmPhoneOrderTracking(id, data = {}, actor) {
+  const row = get('SELECT * FROM phone_orders WHERE id = ?', id);
+  if (!row) throw notFound('Phone order');
+  const pin = String(data.tracking || '').trim();
+  const pins = String(row.tracking || '').split(',').map((s) => s.trim()).filter(Boolean);
+  if (!pin || !pins.includes(pin)) throw new AppError('That tracking number is not on this row');
+  return tx(() => {
+    run('UPDATE phone_orders SET tracking = ? WHERE id = ?', pin, id);
+    const sibs = all('SELECT id, tracking FROM phone_orders WHERE source = ? AND order_ref = ? AND id != ?', row.source, row.order_ref, id);
+    let removed = 0;
+    for (const s of sibs) {
+      const list = String(s.tracking || '').split(',').map((x) => x.trim()).filter(Boolean);
+      if (!list.includes(pin)) continue;
+      run('UPDATE phone_orders SET tracking = ? WHERE id = ?', list.filter((x) => x !== pin).join(','), s.id);
+      removed++;
+    }
+    audit(actor?.name, 'phone_orders.confirm_tracking', `${row.model} (order ${row.order_ref}) -> ${pin}; removed from ${removed} other row(s)`);
+    return get('SELECT * FROM phone_orders WHERE id = ?', id);
+  });
+}
 // Parts attached to a resale unit (owner, 2026-12-25 — the
 // refurbishment flow he knew from RepairDesk): a phone bought for
 // resale often needs a battery or a screen before it can be sold.
@@ -2499,7 +2527,7 @@ function dashboard() {
 
 module.exports = {
   friendlyError, importItems, importSupplierOrder, receiveSupplierInvoice, saveReceptionItem, listSupplierOrders, getSupplierOrder, listPendingItems, dismissPendingItem, createItemFromPending, cleanPendingName,
-  listPhoneOrders, importPhoneOrders, addPhoneOrderToStock, updatePhoneOrder, attachPart, detachPart,
+  listPhoneOrders, importPhoneOrders, addPhoneOrderToStock, updatePhoneOrder, confirmPhoneOrderTracking, attachPart, detachPart,
   AppError, getSettings, updateSettings, getTaxes, DEFAULT_SETTINGS, audit,
   searchCustomers, getCustomer, saveCustomer, addStoreCredit,
   searchItems, getItem, saveItem, deleteItem, adjustStock, setItemOnOrder, stockCount, addSerials,

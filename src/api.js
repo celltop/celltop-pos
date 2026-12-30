@@ -113,6 +113,7 @@ add('GET', '/phone-orders', 'admin', () => S.listPhoneOrders());
 add('POST', '/phone-orders/import', 'manager', (c) => S.importPhoneOrders(c.body, c.user));
 add('POST', '/phone-orders/:id/add-to-stock', 'admin', (c) => S.addPhoneOrderToStock(c.id, c.body, c.user));
 add('PUT', '/phone-orders/:id', 'admin', (c) => S.updatePhoneOrder(c.id, c.body));
+add('POST', '/phone-orders/:id/confirm-tracking', 'admin', (c) => S.confirmPhoneOrderTracking(c.id, c.body, c.user));
 // Refurb parts (owner, 2026-12-25): attaching a part to a resale
 // unit is a stock operation, so it sits at manager like the stock
 // adjustment — the assistant's API key (manager) can do it too.
