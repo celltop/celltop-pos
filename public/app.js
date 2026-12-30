@@ -1610,6 +1610,7 @@ async function pageReception(el) {
       shown = shown.filter((i) => inFamily.has(i.id));
       if (bModel) shown = shown.filter((i) => itemFamilyVariant(i, famNow) === bModel);
     }
+    shown = posTileOrder(shown, bCategory);
     shown = shown.slice(0, 60);
     rq('#rc-tiles').innerHTML = shown.map((i) => `<button class="tile" data-badd="${i.id}"><b>${esc(i.name)}</b><span class="muted small">${money(i.price)}${i.kind !== 'service' ? ` · ${i.stock} left` : ''}</span></button>`).join('') || '<div class="muted">No match</div>';
     $$('#rc-tiles [data-badd]', el).forEach((b) => (b.onclick = () => { const it = items.find((i) => i.id === Number(b.dataset.badd)); if (it) addLine(it); }));
@@ -2157,6 +2158,7 @@ async function pagePOS(el) {
       list = list.filter((i) => inFamily.has(i.id));
       if (activeModel) list = list.filter((i) => itemFamilyVariant(i, famNow) === activeModel);
     }
+    list = posTileOrder(list, activeCategory);
     list = list.slice(0, 60);
     // Sold devices never reach the tiles (filterPosItems hides them);
     // add() and the server still refuse one that is scanned in.
@@ -2752,6 +2754,19 @@ const filterPosItems = (list, query, category, subcategory, model) => {
   // Category and SKU stay out of the word matching, exactly as
   // server-side, so "temper 15" cannot pull in cases or SKU digits.
   return list.filter((i) => !(i.kind === 'device' && i.stock <= 0) && (!category || (i.category || '').trim() === category) && (!subcategory || (i.subcategory || '').trim() === subcategory) && (!model || (Array.isArray(model) ? itemModels(i).some((m) => model.includes(m)) : itemModels(i).includes(model))) && (!q || `${i.name} ${i.sku} ${i.barcode} ${i.category} ${(i.serials || []).join(' ')}`.toLowerCase().includes(q) || (words.length > 1 && words.every((w) => `${i.name} ${i.brand || ''} ${i.model || ''} ${i.color || ''} ${i.storage || ''}`.toLowerCase().includes(w)))));
+};
+
+// Till order for the recharge shelf (owner, 2026-12-30): inside
+// Lucky/Chatr the SIM card goes first, then the top-ups from the
+// lowest price up. The plain list order is alphabetical by name,
+// which put the 100 $ card second and the SIM last — backwards at
+// the counter. Every other category keeps the list order untouched.
+// 'Recharge' is the pre-rename spelling of the same category.
+const RECHARGE_CATS = ['Lucky/Chatr', 'Recharge'];
+const posTileOrder = (list, category) => {
+  if (!RECHARGE_CATS.includes((category || '').trim())) return list;
+  const simRank = (i) => (/^sim\b/i.test((i.name || '').trim()) ? 0 : 1);
+  return [...list].sort((a, b) => (simRank(a) - simRank(b)) || (a.price - b.price) || a.name.localeCompare(b.name));
 };
 
 // One level at a time (owner, 2026-12-15): the picker shows only the

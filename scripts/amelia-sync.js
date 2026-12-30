@@ -246,7 +246,7 @@ function resolvePath(p) {
 async function main(argv = process.argv.slice(2)) {
   const live = argv.includes('--live');
   const dryRun = !live;
-  const stateFlag = argv[argv.indexOf('--state') + 1] || null;
+  const stateFlag = argv.includes('--state') ? argv[argv.indexOf('--state') + 1] || null : null;
   const posUrl = process.env.POS_API_URL || DEFAULT_POS_URL;
   const apiKey = process.env.POS_API_KEY || '';
   const minutes = Number(process.env.AMELIA_SYNC_MINUTES || 30) || 30;
