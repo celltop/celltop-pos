@@ -1286,13 +1286,25 @@ function bindDetachParts(scope, onDone) {
 // itself (they are on no invoice), for a laptop there is nothing to
 // type — laptops never carry a serial here. The created device or
 // product carries the order's before-tax price as its cost.
+// Phone Orders search (owner, 2026-12-30): the till's word rule —
+// the whole phrase against one field, or every word somewhere
+// across the row's fields: model, storage, colour, order number,
+// tracking numbers, note and the supplier's name.
+function phoneOrderMatches(o, q) {
+  const query = String(q || '').trim().toLowerCase();
+  if (!query) return true;
+  const fields = [o.model, o.storage, o.color, o.order_ref, o.tracking, o.note, o.source === 'bestbuy' ? 'best buy' : '2nd turn'].map((v) => String(v || '').toLowerCase());
+  if (fields.some((f) => f.includes(query))) return true;
+  const all = fields.join(' ');
+  return query.split(/\s+/).every((w) => all.includes(w));
+}
 async function pagePhoneOrders(el) {
   const rows = await GET('/phone-orders');
   const transit = rows.filter((o) => o.status !== 'en_stock').length;
   el.innerHTML = pageTop('Phone Orders') + `
   <div class="card"><p class="small muted" style="margin-top:0">Phones, laptops and watches ordered from Best Buy and 2nd Turn — one row per unit, newest purchase first. ${transit} in transit · ${rows.length - transit} in stock. Prices are before tax. When a unit arrives, “Add to stock” creates it in Inventory at that cost — you set its sale price as you stock it in. If a unit needs a battery or a screen before it can be sold, “Add part” takes the part out of inventory and adds its cost to the unit. When a row carries several tracking numbers and the parcel arrives, click ✓ next to the right one: the row keeps only that number, and it comes off the other rows of the order.</p>
-  ${rows.length ? `<div class="table-wrap"><table><tr><th>Model</th><th>Purchase date</th><th>Tracking</th><th class="right">Price before tax</th><th>Received date</th><th>Storage</th><th>Color</th><th></th></tr>
-  ${rows.map((o) => `<tr>
+  ${rows.length ? `<div class="row" style="margin-bottom:10px"><input class="grow" id="poq" placeholder="Search model, tracking, order, supplier, colour…"><label class="check"><input type="checkbox" id="ponotstock"> Not in stock yet only</label></div><div class="table-wrap"><table><tr><th>Model</th><th>Purchase date</th><th>Tracking</th><th class="right">Price before tax</th><th>Received date</th><th>Storage</th><th>Color</th><th></th></tr>
+  ${rows.map((o) => `<tr data-porow="${o.id}">
     <td><b>${esc(o.model)}</b><div class="small muted">${o.source === 'bestbuy' ? 'Best Buy' : '2nd Turn'} · Order ${esc(o.order_ref)}</div>${o.note ? `<div class="small">${esc(o.note)}</div>` : ''}${o.parts && o.parts.length ? `<div class="small" style="margin-top:4px">Parts added:${o.parts.map((p) => `<div>· ${esc(p.part_name)} ×${esc(p.qty)} — ${money(p.line_total)} <button class="btn sm danger" data-unpart="${p.id}">Remove</button></div>`).join('')}<div><b>Total cost ${money(o.total_cost)}</b> <span class="muted">(price ${money(o.price_before_tax)} + parts ${money(o.parts_total)})</span></div></div>` : ''}</td>
     <td>${o.purchase_date ? d(o.purchase_date) : '—'}</td>
     <td class="mono small">${trackingLinks(o.tracking, o.id)}</td>
@@ -1301,7 +1313,7 @@ async function pagePhoneOrders(el) {
     <td>${esc(o.storage || '—')}</td>
     <td>${esc(o.color || '—')}</td>
     <td class="right">${o.status === 'en_stock' ? `<span class="pill ok">In stock</span>${o.item_id ? ` <a href="#/inventory/${o.item_id}">Item</a>` : ''}` : `<button class="btn sm primary" data-stock="${o.id}">Add to stock</button>`} <button class="btn sm" data-addpart="${o.id}">Add part</button></td>
-  </tr>`).join('')}</table></div>` : '<div class="empty">No phone orders yet.</div>'}
+  </tr>`).join('')}</table></div><div class="empty" id="pomatch" style="display:none">No phone orders match.</div>` : '<div class="empty">No phone orders yet.</div>'}
   </div>`;
   el.querySelectorAll('[data-recv]').forEach((inp) => (inp.onchange = act(async () => { await PUT('/phone-orders/' + inp.dataset.recv, { received_date: inp.value || null }); toast('Received date saved'); })));
   el.querySelectorAll('[data-picktrack]').forEach((b) => (b.onclick = act(async () => {
@@ -1315,6 +1327,24 @@ async function pagePhoneOrders(el) {
   el.querySelectorAll('[data-stock]').forEach((b) => (b.onclick = () => phoneOrderStockModal(el, rows.find((o) => o.id === Number(b.dataset.stock)))));
   el.querySelectorAll('[data-addpart]').forEach((b) => (b.onclick = () => addPartModal((part_item_id, qty) => POST(`/phone-orders/${b.dataset.addpart}/parts`, { part_item_id, qty }), () => pagePhoneOrders(el))));
   bindDetachParts(el, () => pagePhoneOrders(el));
+  // Search + "Not in stock yet only" (owner, 2026-12-30, his design
+  // over a forced sort): the date order never changes — the two
+  // controls just hide rows, like "Low stock only" in Inventory.
+  const applyPoFilter = () => {
+    const q = $('#poq', el) ? $('#poq', el).value : '';
+    const notOnly = $('#ponotstock', el) ? $('#ponotstock', el).checked : false;
+    let visible = 0;
+    rows.forEach((o) => {
+      const tr = el.querySelector(`[data-porow="${o.id}"]`);
+      if (!tr) return;
+      const show = (!notOnly || o.status !== 'en_stock') && phoneOrderMatches(o, q);
+      tr.style.display = show ? '' : 'none';
+      if (show) visible++;
+    });
+    const none = $('#pomatch', el); if (none) none.style.display = visible ? 'none' : '';
+  };
+  if ($('#poq', el)) $('#poq', el).oninput = applyPoFilter;
+  if ($('#ponotstock', el)) $('#ponotstock', el).onchange = applyPoFilter;
 }
 function phoneOrderStockModal(el, o) {
   if (!o) return;
