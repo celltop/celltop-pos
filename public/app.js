@@ -765,7 +765,7 @@ async function pageTicket(el, id) {
   $$('[data-dep]', el).forEach((b) => (b.onclick = act(async () => { if (!confirm('Remove this deposit? Only do this if you refunded it.')) return; await DEL(`/tickets/${t.id}/deposits/${b.dataset.dep}`); reload(); })));
   $('#plabel').onclick = () => printHTML(`<div style="font-family:monospace;padding:4mm"><div style="font-size:20px;font-weight:700">${esc(t.number)}</div><div>${esc(t.customer_name)} ${esc(t.customer_phone)}</div><div>${esc(t.brand)} ${esc(t.model)}</div><div>${esc((t.issue || '').slice(0, 60))}</div><div>Pour le ${d(t.due_date)}</div>${t.passcode ? `<div>Code : ${esc(t.passcode)}</div>` : ''}</div>`, 'label');
   $('#preceipt').onclick = () => printHTML(`<div class="doc">${docHead('Reçu de réparation', t.number, t.created_at)}
-    <p>${(t.customer_name || t.customer_phone) ? `<b>Client :</b> ${esc(t.customer_name || '')}${t.customer_phone ? ` · ${esc(t.customer_phone)}` : ''}<br>` : ''}<b>Appareil :</b> ${esc(t.brand)} ${esc(t.model)} · ${esc(t.serial)}<br><b>Problème :</b> ${esc(t.issue)}<br><b>Estimation :</b> ${money(t.estimate)}${t.deposit_total ? ` · <b>Dépôt payé :</b> ${money(t.deposit_total)}` : ''}${Object.entries(t.custom || {}).map(([k, v]) => `<br><b>${esc(k)}:</b> ${esc(v)}`).join('')}</p>
+    <p>${(t.customer_name || t.customer_phone) ? `<b>Client :</b> ${esc(t.customer_name || '')}${t.customer_phone ? ` · ${esc(t.customer_phone)}` : ''}<br>` : ''}<b>Appareil :</b> ${esc(t.brand)} ${esc(t.model)} · ${esc(t.serial)}<br><b>Problème :</b> ${esc(t.issue)}<br><b>Estimation :</b> ${money(t.estimate)} + tx${t.deposit_total ? ` · <b>Dépôt payé :</b> ${money(t.deposit_total)}` : ''}${Object.entries(t.custom || {}).map(([k, v]) => `<br><b>${esc(k)}:</b> ${esc(v)}`).join('')}</p>
     <p><b>Suivez votre réparation :</b></p>${qrSvg(trackUrl, 140)}<p class="small muted">${esc(trackUrl)}</p><p style="font-size:11px">${esc(S.terms)}</p></div>`);
   $('#preceipt80').onclick = () => printHTML(ticketReceipt80(t, trackUrl), 'receipt80');
 }
@@ -2946,7 +2946,7 @@ function ticketReceipt80(t, trackUrl) {
     <div class="r80-sep"></div>
     <div><b>Appareil :</b> ${esc([t.brand, t.model].join(' ').trim() || t.device_type)} · ${esc(t.serial || '')}</div>
     <div><b>Problème :</b> ${esc(t.issue)}</div>
-    <div><b>Estimation :</b> ${money(t.estimate)}</div>
+    <div><b>Estimation :</b> ${money(t.estimate)} + tx</div>
     ${t.deposit_total ? `<div><b>Dépôt payé :</b> ${money(t.deposit_total)}</div>` : ''}
     <div class="r80-sep"></div>
     <div><b>Suivez votre réparation :</b></div>

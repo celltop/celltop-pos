@@ -709,3 +709,9 @@ test('a device serial can be corrected until the unit is sold', async () => {
   const sold = await call('PUT', `/api/items/${dev.id}/serials/${sid}`, { serial: '350000000000000' });
   assert.equal(sold.status, 400);
 });
+
+test('repair receipts show the estimate as + tx (owner, 2026-12-31)', () => {
+  const js = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
+  const hits = js.match(/Estimation :<\/b> \$\{money\(t\.estimate\)\} \+ tx/g) || [];
+  assert.equal(hits.length, 2, 'both the 80 mm and the A4 repair receipt must print the estimate with + tx');
+});
