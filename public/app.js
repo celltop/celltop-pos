@@ -1286,14 +1286,22 @@ function bindDetachParts(scope, onDone) {
 // itself (they are on no invoice), for a laptop there is nothing to
 // type — laptops never carry a serial here. The created device or
 // product carries the order's before-tax price as its cost.
+// Phone Orders supplier codes (owner, 2026-12-30): the page never
+// names where the shop buys — each source shows as a code, so an
+// employee looking at the screen cannot tell. The search still
+// matches the real names and the codes: the page is the owner's
+// alone.
+const PO_SOURCE_LABELS = { bestbuy: 'BB', toc: 'TOC', toh: 'TOH', '2ndturn': 'TR2', mobilesentrix: 'MS', autre: 'Autres' };
+const PO_SOURCE_NAMES = { bestbuy: 'best buy', toc: 'tech outlet center', toh: 'tech outlet hub', '2ndturn': '2nd turn', mobilesentrix: 'mobilesentrix', autre: 'autres' };
+function poSourceLabel(source) { return PO_SOURCE_LABELS[source] || source; }
 // Phone Orders search (owner, 2026-12-30): the till's word rule —
 // the whole phrase against one field, or every word somewhere
 // across the row's fields: model, storage, colour, order number,
-// tracking numbers, note and the supplier's name.
+// tracking numbers, note and the supplier (code or real name).
 function phoneOrderMatches(o, q) {
   const query = String(q || '').trim().toLowerCase();
   if (!query) return true;
-  const fields = [o.model, o.storage, o.color, o.order_ref, o.tracking, o.note, o.source === 'bestbuy' ? 'best buy' : '2nd turn'].map((v) => String(v || '').toLowerCase());
+  const fields = [o.model, o.storage, o.color, o.order_ref, o.tracking, o.note, poSourceLabel(o.source), PO_SOURCE_NAMES[o.source] || ''].map((v) => String(v || '').toLowerCase());
   if (fields.some((f) => f.includes(query))) return true;
   const all = fields.join(' ');
   return query.split(/\s+/).every((w) => all.includes(w));
@@ -1302,10 +1310,10 @@ async function pagePhoneOrders(el) {
   const rows = await GET('/phone-orders');
   const transit = rows.filter((o) => o.status !== 'en_stock').length;
   el.innerHTML = pageTop('Phone Orders') + `
-  <div class="card"><p class="small muted" style="margin-top:0">Phones, laptops and watches ordered from Best Buy and 2nd Turn — one row per unit, newest purchase first. ${transit} in transit · ${rows.length - transit} in stock. Prices are before tax. When a unit arrives, “Add to stock” creates it in Inventory at that cost — you set its sale price as you stock it in. If a unit needs a battery or a screen before it can be sold, “Add part” takes the part out of inventory and adds its cost to the unit. When a row carries several tracking numbers and the parcel arrives, click ✓ next to the right one: the row keeps only that number, and it comes off the other rows of the order.</p>
+  <div class="card"><p class="small muted" style="margin-top:0">Phones, laptops and watches ordered online — one row per unit, newest purchase first. Suppliers show as codes, never by name. ${transit} in transit · ${rows.length - transit} in stock. Prices are before tax. When a unit arrives, “Add to stock” creates it in Inventory at that cost — you set its sale price as you stock it in. If a unit needs a battery or a screen before it can be sold, “Add part” takes the part out of inventory and adds its cost to the unit. When a row carries several tracking numbers and the parcel arrives, click ✓ next to the right one: the row keeps only that number, and it comes off the other rows of the order.</p>
   ${rows.length ? `<div class="row" style="margin-bottom:10px"><input class="grow" id="poq" placeholder="Search model, tracking, order, supplier, colour…"><label class="check"><input type="checkbox" id="ponotstock"> Not in stock yet only</label></div><div class="table-wrap"><table><tr><th>Model</th><th>Purchase date</th><th>Tracking</th><th class="right">Price before tax</th><th>Received date</th><th>Storage</th><th>Color</th><th></th></tr>
   ${rows.map((o) => `<tr data-porow="${o.id}">
-    <td><b>${esc(o.model)}</b><div class="small muted">${o.source === 'bestbuy' ? 'Best Buy' : '2nd Turn'} · Order ${esc(o.order_ref)}</div>${o.note ? `<div class="small">${esc(o.note)}</div>` : ''}${o.parts && o.parts.length ? `<div class="small" style="margin-top:4px">Parts added:${o.parts.map((p) => `<div>· ${esc(p.part_name)} ×${esc(p.qty)} — ${money(p.line_total)} <button class="btn sm danger" data-unpart="${p.id}">Remove</button></div>`).join('')}<div><b>Total cost ${money(o.total_cost)}</b> <span class="muted">(price ${money(o.price_before_tax)} + parts ${money(o.parts_total)})</span></div></div>` : ''}</td>
+    <td><b>${esc(o.model)}</b><div class="small muted">${poSourceLabel(o.source)} · Order ${esc(o.order_ref)}</div>${o.note ? `<div class="small">${esc(o.note)}</div>` : ''}${o.parts && o.parts.length ? `<div class="small" style="margin-top:4px">Parts added:${o.parts.map((p) => `<div>· ${esc(p.part_name)} ×${esc(p.qty)} — ${money(p.line_total)} <button class="btn sm danger" data-unpart="${p.id}">Remove</button></div>`).join('')}<div><b>Total cost ${money(o.total_cost)}</b> <span class="muted">(price ${money(o.price_before_tax)} + parts ${money(o.parts_total)})</span></div></div>` : ''}</td>
     <td>${o.purchase_date ? d(o.purchase_date) : '—'}</td>
     <td class="mono small">${trackingLinks(o.tracking, o.id)}</td>
     <td class="right">${money(o.price_before_tax)}</td>

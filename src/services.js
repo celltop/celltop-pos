@@ -806,7 +806,15 @@ function getSupplierOrder(ref) {
 // battery %, the order's before-tax price as cost, exactly one stock
 // movement through the usual device creation); a laptop becomes an
 // ordinary product — laptops never carry a serial in this shop.
-const PHONE_ORDER_SOURCES = ['bestbuy', '2ndturn'];
+const PHONE_ORDER_SOURCES = ['bestbuy', '2ndturn', 'toc', 'toh', 'mobilesentrix', 'autre'];
+// Supplier codes (owner, 2026-12-30): what the shop's screens show
+// is never the supplier's name — an employee looking at the till
+// cannot tell where the shop buys. His Best Buy orders split
+// between two marketplace sellers (Tech Outlet Center and Tech
+// Outlet Hub), hence their own sources beside the platform's;
+// "autre" takes any future supplier without another code change.
+const PHONE_ORDER_SOURCE_LABELS = { bestbuy: 'BB', toc: 'TOC', toh: 'TOH', '2ndturn': 'TR2', mobilesentrix: 'MS', autre: 'Autres' };
+function phoneOrderSourceLabel(source) { return PHONE_ORDER_SOURCE_LABELS[source] || source; }
 const PHONE_ORDER_CATEGORIES = ['phone', 'laptop', 'watch'];
 function listPhoneOrders() {
   const rows = all('SELECT * FROM phone_orders ORDER BY purchase_date DESC, id');
@@ -844,7 +852,7 @@ function importPhoneOrders({ rows } = {}, actor) {
   tx(() => {
     for (const row of rows) {
       const source = String(row.source || '').trim().toLowerCase();
-      if (!PHONE_ORDER_SOURCES.includes(source)) throw new AppError(`Unknown phone order source "${row.source}" — use bestbuy or 2ndturn`);
+      if (!PHONE_ORDER_SOURCES.includes(source)) throw new AppError(`Unknown phone order source "${row.source}" — use one of: ${PHONE_ORDER_SOURCES.join(', ')}`);
       const category = String(row.category || 'phone').trim().toLowerCase();
       // The filter: phones, laptops and watches only. A game, a case
       // or any other extra on the same order never becomes a row.
@@ -901,6 +909,28 @@ function importPhoneOrders({ rows } = {}, actor) {
   audit(actor?.name, 'phone_orders.import', `${inserted} added, ${updated} updated, ${skipped} already there, ${filtered} filtered out`);
   return { inserted, updated, skipped, filtered };
 }
+// Reclassing an order's source (owner, 2026-12-30): an order first
+// filed under the platform ("bestbuy") really came from one of its
+// marketplace sellers (TOC or TOH) — this moves every row of the
+// order to the right source in one call, so the codes on the page
+// tell the truth. Manager-level, like the import: the shop's
+// assistant does the filing through its API key.
+function reclassPhoneOrderSource({ order_ref, from_source, to_source } = {}, actor) {
+  const ref = String(order_ref || '').trim();
+  const from = String(from_source || '').trim().toLowerCase();
+  const to = String(to_source || '').trim().toLowerCase();
+  if (!ref) throw new AppError('order_ref is required');
+  if (!PHONE_ORDER_SOURCES.includes(from)) throw new AppError(`Unknown phone order source "${from_source}"`);
+  if (!PHONE_ORDER_SOURCES.includes(to)) throw new AppError(`Unknown phone order source "${to_source}"`);
+  if (from === to) throw new AppError('from_source and to_source are the same');
+  let updated = 0;
+  tx(() => {
+    updated = run('UPDATE phone_orders SET source = ? WHERE source = ? AND order_ref = ?', to, from, ref).changes;
+    if (!updated) throw new AppError(`No phone order rows for order ${ref} under source "${from}"`);
+    audit(actor?.name, 'phone_orders.reclass_source', `order ${ref}: ${from} -> ${to} (${updated} row(s))`);
+  });
+  return { order_ref: ref, from_source: from, to_source: to, updated };
+}
 // The brand a device is filed under, from the order's model name —
 // the same filing the New device form produces ("Apple iPhone 13",
 // "Samsung Galaxy S23", "Google Pixel 8", "Apple Watch Series 10").
@@ -921,7 +951,7 @@ function addPhoneOrderToStock(id, { imei = '', battery_pct = null, grade = 'A', 
   // Without this the created device sat in inventory priced 0.
   const salePrice = money(num(price));
   if (!(salePrice > 0)) throw new AppError('Enter the sale price — a unit cannot go into stock at $0');
-  const supplier = row.source === 'bestbuy' ? 'Best Buy' : '2nd Turn';
+  const supplier = phoneOrderSourceLabel(row.source);
   return tx(() => {
     // Parts attached before stock-in are part of the unit's cost:
     // the device is created at purchase price + parts, and the
@@ -1022,7 +1052,7 @@ function refurbRef(order, item) {
     const s = get('SELECT serial FROM serials WHERE item_id = ? ORDER BY id LIMIT 1', item.id);
     if (s && s.serial) return s.serial;
   }
-  if (order) return `${order.model} (${order.source === 'bestbuy' ? 'Best Buy' : '2nd Turn'} order ${order.order_ref})`;
+  if (order) return `${order.model} (${phoneOrderSourceLabel(order.source)} order ${order.order_ref})`;
   return item ? item.name : '';
 }
 // A sold unit is closed: no part goes in (its cost is already frozen
@@ -2527,7 +2557,7 @@ function dashboard() {
 
 module.exports = {
   friendlyError, importItems, importSupplierOrder, receiveSupplierInvoice, saveReceptionItem, listSupplierOrders, getSupplierOrder, listPendingItems, dismissPendingItem, createItemFromPending, cleanPendingName,
-  listPhoneOrders, importPhoneOrders, addPhoneOrderToStock, updatePhoneOrder, confirmPhoneOrderTracking, attachPart, detachPart,
+  listPhoneOrders, importPhoneOrders, reclassPhoneOrderSource, addPhoneOrderToStock, updatePhoneOrder, confirmPhoneOrderTracking, attachPart, detachPart,
   AppError, getSettings, updateSettings, getTaxes, DEFAULT_SETTINGS, audit,
   searchCustomers, getCustomer, saveCustomer, addStoreCredit,
   searchItems, getItem, saveItem, deleteItem, adjustStock, setItemOnOrder, stockCount, addSerials,

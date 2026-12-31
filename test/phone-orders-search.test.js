@@ -27,7 +27,11 @@ function extractFn(name, src) {
 }
 
 test('phoneOrderMatches: by model, tracking fragment, order, supplier — whole phrase or every word', () => {
-  const phoneOrderMatches = new Function(extractFn('phoneOrderMatches', js) + '; return phoneOrderMatches;')();
+  // The matcher reads the supplier through the code maps, so the
+  // extraction carries them along.
+  const constOf = (name) => { const s = js.indexOf(`const ${name} = `); assert.notEqual(s, -1, `${name} missing`); return js.slice(s, js.indexOf('};', s) + 2); };
+  const snippet = [constOf('PO_SOURCE_LABELS'), constOf('PO_SOURCE_NAMES'), extractFn('poSourceLabel', js), extractFn('phoneOrderMatches', js)].join('\n');
+  const phoneOrderMatches = new Function(snippet + '; return phoneOrderMatches;')();
   const s24 = { source: 'bestbuy', order_ref: '1033120800', model: 'Galaxy S24', storage: '128 Go', color: 'Noir fantôme', tracking: '520999209783,520999209809', note: '' };
   const fe = { source: 'bestbuy', order_ref: '1033120800', model: 'Galaxy S23 FE', storage: '128 Go', color: 'Menthe', tracking: '520999209783,520999209817', note: '' };
   const tt = { source: '2ndturn', order_ref: 'TT-991', model: 'iPhone 15 Pro Max', storage: '512 Go', color: 'Titane', tracking: '520993538286', note: ' Jamais expédié' };
