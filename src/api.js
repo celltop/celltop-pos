@@ -103,6 +103,7 @@ add('DELETE', '/items/:id', 'manager', (c) => S.deleteItem(c.id));
 add('POST', '/items/:id/adjust', 'manager', (c) => S.adjustStock({ ...c.body, item_id: c.id }, c.user));
 add('POST', '/items/:id/on-order', 'manager', (c) => S.setItemOnOrder({ item_id: c.id, on_order: c.body?.on_order }, c.user));
 add('POST', '/items/:id/serials', 'manager', (c) => S.addSerials({ item_id: c.id, serials: c.body.serials || [] }, c.user));
+add('PUT', '/items/:id/serials/:serial_id', 'manager', (c) => S.updateSerial({ item_id: c.id, serial_id: Number(c.params.serial_id), serial: c.body.serial }, c.user));
 add('POST', '/stock-count', 'manager', (c) => S.stockCount(c.body, c.user));
 
 // Phone orders (owner, 2026-12-24): the page and its actions are the

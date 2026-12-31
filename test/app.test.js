@@ -690,3 +690,22 @@ test('daily table: month rows by payment method and sale type, card fees 2.3% of
   assert.match(css, /\.daily-table tr td\.dc-good \{ background: color-mix\(in srgb, #2f9e44/);
   assert.match(css, /\.daily-table tr td\.dc-bad \{ background: color-mix\(in srgb, #e03131/);
 });
+
+test('a device serial can be corrected until the unit is sold', async () => {
+  const mk = async (body) => (await call('POST', '/api/items', body)).body;
+  const dev = await mk({ name: 'Correction phone', category: 'Phones', kind: 'device', brand: 'Samsung', model: 'Galaxy A14 5G', grade: 'C', serial: '902A106241411,350545461622235', price: 200, cost: 107.61 });
+  assert.equal(dev.serials.length, 1);
+  const sid = dev.serials[0].id;
+  // The two numbers typed into the one field become the IMEI alone.
+  const fixed = await call('PUT', `/api/items/${dev.id}/serials/${sid}`, { serial: '350545461622235' });
+  assert.equal(fixed.status, 200, JSON.stringify(fixed.body));
+  assert.equal(fixed.body.serials[0].serial, '350545461622235');
+  // A serial that already belongs to another item is refused.
+  await mk({ name: 'Other phone', category: 'Phones', kind: 'device', brand: 'Samsung', model: 'Galaxy A14 5G', grade: 'C', serial: '354519747526094', price: 200, cost: 107.61 });
+  const clash = await call('PUT', `/api/items/${dev.id}/serials/${sid}`, { serial: '354519747526094' });
+  assert.equal(clash.status, 400);
+  // Once the unit is sold, its serial is history and cannot change.
+  await call('POST', '/api/invoices', { lines: [{ item_id: dev.id, qty: 1 }] });
+  const sold = await call('PUT', `/api/items/${dev.id}/serials/${sid}`, { serial: '350000000000000' });
+  assert.equal(sold.status, 400);
+});

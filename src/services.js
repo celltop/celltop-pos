@@ -1144,6 +1144,25 @@ function addSerials({ item_id, serials }, actor) {
     return getItem(item_id);
   });
 }
+// Correcting a serial (owner, 2026-12-31): a serial is typed by hand at
+// stock-in, so a typo — or two numbers typed into the one field — needs
+// a way back. Only an in-stock serial can be corrected: once a unit is
+// sold, its serial sits on the customer's invoice and is history. The
+// corrected value must not already belong to another item.
+function updateSerial({ item_id, serial_id, serial }, actor) {
+  return tx(() => {
+    const row = get('SELECT * FROM serials WHERE id = ? AND item_id = ?', serial_id, item_id);
+    if (!row) throw notFound('Serial');
+    if (row.status === 'sold') throw new AppError('A sold serial cannot be changed');
+    const next = String(serial || '').trim();
+    if (!next) throw new AppError('Serial / IMEI is required');
+    if (next !== row.serial) {
+      if (get('SELECT 1 FROM serials WHERE serial = ? AND id != ?', next, row.id)) throw new AppError('Serial already exists');
+      run('UPDATE serials SET serial = ? WHERE id = ?', next, row.id);
+    }
+    return getItem(item_id);
+  });
+}
 // A device's serial is the thing that can only sell once: in_stock until
 // it is sold at the till or attached to a repair. The ref names the sale
 // document, so voiding a retail sale can put it back in stock.
@@ -2560,7 +2579,7 @@ module.exports = {
   listPhoneOrders, importPhoneOrders, reclassPhoneOrderSource, addPhoneOrderToStock, updatePhoneOrder, confirmPhoneOrderTracking, attachPart, detachPart,
   AppError, getSettings, updateSettings, getTaxes, DEFAULT_SETTINGS, audit,
   searchCustomers, getCustomer, saveCustomer, addStoreCredit,
-  searchItems, getItem, saveItem, deleteItem, adjustStock, setItemOnOrder, stockCount, addSerials,
+  searchItems, getItem, saveItem, deleteItem, adjustStock, setItemOnOrder, stockCount, addSerials, updateSerial,
   listCustomModels, saveCustomModel,
   listPrices, savePrice, deletePrice, quoteRepair,
   listTickets, getTicket, createTicket, updateTicket, setTicketStatus, addNote, addTicketItem, updateTicketItem, removeTicketItem, publicTicket,

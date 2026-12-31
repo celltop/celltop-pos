@@ -1792,7 +1792,7 @@ async function pageItem(el, id) {
   <table style="margin-top:8px"><tr><td class="muted">Purchase cost</td><td class="right">${money(i.cost - i.parts_total)}</td></tr><tr><td class="muted">Parts added</td><td class="right">${money(i.parts_total)}</td></tr><tr><td><b>Total cost</b></td><td class="right"><b>${money(i.cost)}</b></td></tr></table>` : '<div class="muted">No parts added yet. “Add part” takes a part out of inventory and adds its cost to this unit.</div>'}</div>` : ''}
   <div class="grid g2" style="margin-top:14px"><div class="card"><h2>Stock history</h2>${i.moves.length ? `<table>${i.moves.map((m) => `<tr><td>${dt(m.created_at)}</td><td>${esc(m.reason)} ${m.ref ? (m.reason === 'Received' ? `<button class="ordlink mono" data-order="${esc(m.ref)}" title="Open this supplier order">${esc(m.ref)}</button>` : m.invoice_id ? `<a class="ordlink mono" href="#/invoices/${m.invoice_id}" title="Open this invoice">${esc(m.ref)}</a>` : m.ticket_id ? `<a class="ordlink mono" href="#/tickets/${m.ticket_id}" title="Open this repair ticket">${esc(m.ref)}</a>` : `<span class="muted mono">${esc(m.ref)}</span>`) : ''}</td><td class="right"><b>${m.qty > 0 ? '+' : ''}${esc(m.qty)}</b></td></tr>`).join('')}</table>` : '<div class="muted">No movements.</div>'}</div>
   <div class="card"><h2>Details</h2><table><tr><td class="muted">SKU</td><td class="mono">${esc(i.sku)}</td></tr><tr><td class="muted">Barcode</td><td class="mono">${esc(i.barcode)}</td></tr><tr><td class="muted">Category</td><td>${esc(i.category)}</td></tr><tr><td class="muted">Subcategory</td><td>${esc(i.subcategory)}</td></tr><tr><td class="muted">Model</td><td>${esc(i.model)}</td></tr>${i.kind === 'device' ? `<tr><td class="muted">Brand</td><td>${esc(i.brand || '')}</td></tr><tr><td class="muted">Battery</td><td>${i.battery_pct === null || i.battery_pct === undefined ? '—' : esc(i.battery_pct) + '%'}</td></tr><tr><td class="muted">Grade</td><td>${esc(i.grade || '—')}</td></tr><tr><td class="muted">Color</td><td>${esc(i.color || '—')}</td></tr><tr><td class="muted">Storage</td><td>${esc(i.storage || '—')}</td></tr>` : ''}<tr><td class="muted">Supplier</td><td>${esc(i.supplier)} <span class="mono">${esc(i.supplier_sku)}</span></td></tr><tr><td class="muted">Taxable</td><td>${i.taxable ? 'Yes' : 'No'}</td></tr></table>
-    ${i.serials.length ? `<h3 style="margin-top:12px">Serials / IMEIs</h3>${i.serials.map((s) => `<span class="pill mono${s.status === 'sold' ? ' bad' : ''}">${esc(s.serial)}${s.status === 'sold' ? ' · sold' : ''}</span>`).join(' ')}` : ''}</div></div>`;
+    ${i.serials.length ? `<h3 style="margin-top:12px">Serials / IMEIs</h3>${i.serials.map((s) => `<span class="pill mono${s.status === 'sold' ? ' bad' : ''}">${esc(s.serial)}${s.status === 'sold' ? ' · sold' : ''}</span>${isRole('manager') && s.status !== 'sold' ? ` <button class="btn sm" data-fixserial="${s.id}">Correct</button>` : ''}`).join(' ')}` : ''}</div></div>`;
   if ($('#dlabel')) $('#dlabel').onclick = () => printHTML(i.kind === 'device' ? deviceLabel(i) : laptopLabel(i), 'devlabel-print');
   if ($('#dllabel')) $('#dllabel').onclick = () => (i.kind === 'device' ? downloadLabel(i) : downloadLaptopLabel(i));
   if ($('#supfind')) {
@@ -1815,6 +1815,16 @@ async function pageItem(el, id) {
     const m = modal(`<h2>Add serial numbers / IMEIs</h2><form id="sf"><textarea name="s" placeholder="One per line" autofocus></textarea><button class="btn primary">Add</button></form>`);
     $('#sf', m).onsubmit = act(async (e) => { await POST(`/items/${id}/serials`, { serials: e.target.s.value.split('\n') }); closeModal(); pageItem(el, id); });
   };
+  // Correcting a serial typed wrong at stock-in (owner, 2026-12-31):
+  // the button only sits next to in-stock serials — a sold one is on
+  // the customer's invoice and the server refuses it anyway.
+  el.querySelectorAll('[data-fixserial]').forEach((b) => (b.onclick = act(async () => {
+    const s = i.serials.find((x) => x.id === Number(b.dataset.fixserial));
+    const next = (prompt('Correct serial / IMEI', s ? s.serial : '') || '').trim();
+    if (!s || !next || next === s.serial) return;
+    await PUT(`/items/${id}/serials/${s.id}`, { serial: next });
+    pageItem(el, id);
+  })));
   if ($('#addpart')) $('#addpart').onclick = () => addPartModal((part_item_id, qty) => POST(`/items/${id}/parts`, { part_item_id, qty }), () => pageItem(el, id));
   bindDetachParts(el, () => pageItem(el, id));
 }
