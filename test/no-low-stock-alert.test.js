@@ -119,7 +119,7 @@ test('flagged item never alerts, unflagged still does, flag persists', async () 
 // database, rewind it to just before the no-low-stock-alert migration
 // (and the migrations appended after it: on-order, pending_items,
 // stock_moves cost, custom_models, phone_orders, attached_parts,
-// appointments ticket_id) with a min_stock = -1
+// appointments ticket_id, api_keys role) with a min_stock = -1
 // workaround row in place, migrate again, and check the row converted
 // to the flag with its level reset to the editor default.
 test('migration converts the min_stock = -1 workaround to the flag', { skip: !!process.env.TEST_URL }, () => {
@@ -137,8 +137,9 @@ test('migration converts the min_stock = -1 workaround to the flag', { skip: !!p
     run('DROP TABLE IF EXISTS phone_orders');
     run('DROP TABLE IF EXISTS attached_parts');
     run('ALTER TABLE appointments DROP COLUMN ticket_id');
+    run('ALTER TABLE api_keys DROP COLUMN role');
     run("INSERT INTO items (name, kind, stock, min_stock) VALUES ('Workaround', 'product', 0, -1), ('Normal', 'product', 0, 4)");
-    run('DELETE FROM _migrations WHERE id IN (SELECT id FROM _migrations ORDER BY id DESC LIMIT 8)');
+    run('DELETE FROM _migrations WHERE id IN (SELECT id FROM _migrations ORDER BY id DESC LIMIT 9)');
     migrate();
     console.log(JSON.stringify(all('SELECT name, min_stock, no_low_stock_alert FROM items ORDER BY name')));
   `;

@@ -228,6 +228,24 @@ test('setup, tickets, inventory, invoices, MCP', async (t) => {
     await client.close();
   });
 
+  await t.test('API key roles: manager by default, admin when the key says so', async () => {
+    const mgr = (await call('POST', '/api/api-keys', { name: 'mgr-key' })).body;
+    assert.equal(mgr.role, 'manager');
+    // A manager key is refused on the admin-only phone orders list.
+    assert.equal((await call('GET', '/api/phone-orders', null, { cookie: '', authorization: `Bearer ${mgr.key}` })).status, 403);
+    const adm = (await call('POST', '/api/api-keys', { name: 'adm-key', role: 'admin' })).body;
+    assert.equal(adm.role, 'admin');
+    assert.equal((await call('GET', '/api/phone-orders', null, { cookie: '', authorization: `Bearer ${adm.key}` })).status, 200);
+    // Raising an existing key's role takes effect on its next call.
+    const listed = (await call('GET', '/api/api-keys')).body;
+    const row = listed.find((k) => k.name === 'mgr-key');
+    assert.equal(row.role, 'manager');
+    await call('PUT', `/api/api-keys/${row.id}`, { role: 'admin' });
+    assert.equal((await call('GET', '/api/phone-orders', null, { cookie: '', authorization: `Bearer ${mgr.key}` })).status, 200);
+    // A bogus role is refused, not stored.
+    assert.equal((await call('PUT', `/api/api-keys/${row.id}`, { role: 'owner' })).status, 400);
+  });
+
   await t.test('launch review fixes', async () => {
     const mkCust = async (n) => (await call('POST', '/api/customers', { first_name: n })).body;
     // 1. open tickets are found even when many closed tickets have older due dates

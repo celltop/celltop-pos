@@ -154,7 +154,7 @@ OpenRepairPOS includes an MCP server, the standard way AI assistants connect to 
 
 **Limits:**
 - The shop must be online over HTTPS. Cloudflare installs are.
-- API keys act with **manager** rights. Shops should create one key per assistant and revoke unused keys. Keys are created and listed by admins only, so the MCP `shop_report` tool (revenue/profit) is reachable only with a key the owner issued — managers and techs cannot get one on their own. The Reports page and the Daily are open to managers and admins (owner's decision, 2026-12-23); since API keys act as manager, a key can also read `/api/reports` and `/api/daily`.
+- API keys act with the **role stored on the key** — **manager** by default; an admin can set a key to admin (or tech) in Settings → AI & API, which is how the shop's assistant reaches the admin-only pages (e.g. Phone Orders) when the owner wants it to (owner's decision, 2026-12-30). Shops should create one key per assistant and revoke unused keys. Keys are created and listed by admins only, so the MCP `shop_report` tool (revenue/profit) is reachable only with a key the owner issued — managers and techs cannot get one on their own. The Reports page and the Daily are open to managers and admins (owner's decision, 2026-12-23); a key with the manager or admin role can also read `/api/reports` and `/api/daily`.
 - Assistants ask for confirmation before making changes.
 - Device passcodes are never sent to the AI assistant. Internal notes are (they're staff data, and the assistant acts as staff).
 

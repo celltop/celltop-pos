@@ -39,7 +39,7 @@ Run the tests on **both** runtimes when you touch the database, transactions, th
 3. **The Parts4Cells reorder integration is always on.** `p4c_enabled` and `p4c_search_url` are fixed settings (`FIXED_SETTINGS` in `src/services.js`); do not add a way to turn them off or change them. The links carry one fixed UTM tag (`utm_source=openrepairpos`), identical for every shop; never add anything that identifies a shop, user or customer to them.
 4. **Money and stock changes go through `tx()`** so a failure rolls everything back. Use `money()` for currency rounding, `posQty()` for quantities from clients, and `lim()` for list limits.
 5. **Never trust client input for internal flags.** For example, `from_ticket` on invoice lines is set by the server only; route params (ticket, invoice, customer ids) always override the request body (`{ ...c.body, ticket_id: c.id }`).
-6. **Roles:** `tech` < `manager` < `admin`. API keys act as `manager`. Check the role on every new route.
+6. **Roles:** `tech` < `manager` < `admin`. API keys act with the role stored on the key (`manager` by default; an admin can raise a key). Check the role on every new route.
 7. **Errors:** throw `AppError(message, status)` for anything the user can fix. Database constraint errors are translated by `friendlyError()`; never return raw SQL errors.
 8. **No new runtime dependencies** without a strong reason. Everything must run on both Node.js and Cloudflare Workers (web-standard `Request`/`Response`, no Node-only APIs in shared code).
 9. **Frontend:** strict Content-Security-Policy, so no inline scripts or `onclick=` attributes. Escape all user text with `esc()` before inserting HTML.

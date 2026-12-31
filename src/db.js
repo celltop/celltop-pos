@@ -273,6 +273,13 @@ const MIGRATIONS = [
   `
   ALTER TABLE appointments ADD COLUMN ticket_id INTEGER REFERENCES tickets(id);
   `,
+  // API keys carry their own role (owner, 2026-12-30): until now every
+  // key acted as manager no matter what, so admin-only pages (Phone
+  // Orders) were unreachable for the shop's own assistant. Existing
+  // keys keep manager; an admin can raise a key in Settings → AI.
+  `
+  ALTER TABLE api_keys ADD COLUMN role TEXT NOT NULL DEFAULT 'manager';
+  `,
 ];
 
 function migrate() {

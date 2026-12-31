@@ -49,7 +49,8 @@ add('GET', '/users', 'tech', () => A.listUsers());
 add('POST', '/users', 'admin', (c) => A.saveUser(c.body));
 add('PUT', '/users/:id', 'admin', (c) => { const u = A.saveUser(c.body, c.id); if (c.user.id === c.id) c.login(c.id); return u; });
 add('GET', '/api-keys', 'admin', () => A.listApiKeys());
-add('POST', '/api-keys', 'admin', (c) => A.createApiKey(c.body.name));
+add('POST', '/api-keys', 'admin', (c) => A.createApiKey(c.body.name, c.body.role));
+add('PUT', '/api-keys/:id', 'admin', (c) => A.setApiKeyRole(c.id, c.body.role));
 add('DELETE', '/api-keys/:id', 'admin', (c) => A.deleteApiKey(c.id));
 
 add('GET', '/customers', 'tech', (c) => S.searchCustomers(c.query));

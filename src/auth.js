@@ -116,19 +116,26 @@ function saveUser({ name, email, password, role, active, commission_rate }, id =
 }
 
 // API keys: shown once, stored only as a hash. Used by the REST API and the MCP server.
-function createApiKey(name) {
+// Each key acts with the role stored on it — manager unless an admin sets it higher.
+function createApiKey(name, role) {
   const key = 'orp_' + crypto.randomBytes(24).toString('base64url');
-  run('INSERT INTO api_keys (name, prefix, key_hash) VALUES (?,?,?)', name || 'API key', key.slice(0, 7), sha(key));
-  return { key, name };
+  const r = ROLES.includes(role) ? role : 'manager';
+  run('INSERT INTO api_keys (name, prefix, key_hash, role) VALUES (?,?,?,?)', name || 'API key', key.slice(0, 7), sha(key), r);
+  return { key, name, role: r };
 }
-function listApiKeys() { return all('SELECT id, name, prefix, created_at, last_used_at FROM api_keys ORDER BY id DESC'); }
+function listApiKeys() { return all('SELECT id, name, prefix, role, created_at, last_used_at FROM api_keys ORDER BY id DESC'); }
+function setApiKeyRole(id, role) {
+  if (!ROLES.includes(role)) throw new AppError('Role must be tech, manager or admin');
+  run('UPDATE api_keys SET role = ? WHERE id = ?', role, id);
+  return { ok: true };
+}
 function deleteApiKey(id) { run('DELETE FROM api_keys WHERE id = ?', id); return { ok: true }; }
 function checkApiKey(key) {
   if (!key || !key.startsWith('orp_')) return null;
   const k = get('SELECT * FROM api_keys WHERE key_hash = ?', sha(key));
   if (!k) return null;
   run('UPDATE api_keys SET last_used_at = CURRENT_TIMESTAMP WHERE id = ?', k.id);
-  return { id: null, name: `API: ${k.name}`, role: 'manager', api_key_id: k.id };
+  return { id: null, name: `API: ${k.name}`, role: ROLES.includes(k.role) ? k.role : 'manager', api_key_id: k.id };
 }
 
-module.exports = { makeSession, readSession, endSessions, login, needsSetup, listUsers, saveUser, createApiKey, listApiKeys, deleteApiKey, checkApiKey, ROLES };
+module.exports = { makeSession, readSession, endSessions, login, needsSetup, listUsers, saveUser, createApiKey, listApiKeys, setApiKeyRole, deleteApiKey, checkApiKey, ROLES };
