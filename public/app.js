@@ -1661,7 +1661,7 @@ async function pageReception(el) {
     if (famNow && bModel !== null) {
       const inFamily = new Set(posFamilyItems(list, bCategory, bSubcategory, famNow).map((i) => i.id));
       shown = shown.filter((i) => inFamily.has(i.id));
-      if (bModel) shown = shown.filter((i) => itemFamilyVariant(i, famNow) === bModel);
+      if (bModel) shown = shown.filter((i) => itemFamilyVariants(i, famNow).includes(bModel));
     }
     shown = posTileOrder(shown, bCategory);
     shown = shown.slice(0, 60);
@@ -2219,7 +2219,7 @@ async function pagePOS(el) {
     if (famNow && activeModel !== null) {
       const inFamily = new Set(posFamilyItems(items, activeCategory, activeSubcategory, famNow).map((i) => i.id));
       list = list.filter((i) => inFamily.has(i.id));
-      if (activeModel) list = list.filter((i) => itemFamilyVariant(i, famNow) === activeModel);
+      if (activeModel) list = list.filter((i) => itemFamilyVariants(i, famNow).includes(activeModel));
     }
     list = posTileOrder(list, activeCategory);
     list = list.slice(0, 60);
@@ -2644,10 +2644,10 @@ const itemFamilyVariant = (item, family) => {
   // of this family (owner, 2026-12-21): an item whose models say
   // '17 Pro Max' is the 17 Pro Max variant even when its name does
   // not spell the suffix right after the generation ("iPhone 17 18
-  // max Tempered Glass" reads as plain 17 by name). Several distinct
-  // values inside the family — or only the bare generation — keep
-  // the name reading below: a grouped item names one variant per
-  // name segment, and the field cannot say which.
+  // max Tempered Glass" reads as plain 17 by name). Only the bare
+  // generation — or nothing of this family — keeps the name reading
+  // below; when the field names complete variants of the family,
+  // itemFamilyVariants files the item under every one of them.
   const own = [...new Set(itemModels(item).filter((mv) => modelFamily(mv).key === family.key))];
   if (own.length === 1 && own[0] !== base) return own[0];
   if (!family.gen) return base;
@@ -2667,6 +2667,20 @@ const itemFamilyVariant = (item, family) => {
   }
   return base;
 };
+// Every variant of one family an item belongs under (owner,
+// 2026-12-31). The model field is the variant source of truth when
+// it names at least one complete variant of the family: a grouped
+// glass whose models say "17, 17 Pro" fits both phones, so it shows
+// under BOTH tiles — the single-variant reading above parked it
+// under "17 Pro" only and the glass was invisible under the plain
+// 17. A field that names only the bare generation (or nothing of
+// this family) cannot say which variant, so the name reading
+// decides, exactly as before.
+const itemFamilyVariants = (item, family) => {
+  const own = [...new Set(itemModels(item).filter((mv) => modelFamily(mv).key === family.key))];
+  if (own.some((v) => v !== family.base)) return own;
+  return [itemFamilyVariant(item, family)];
+};
 // Variant tiles in shelf order: the base first, then the e model
 // (its label is the base with "e" glued on, so the suffix read
 // off it is "e"), Mini, Pro, Pro Max, Plus, Ultra, FE (Air, XL
@@ -2682,10 +2696,11 @@ const variantRank = (label, base) => {
 // family its model field names), in list order.
 const posFamilyItems = (list, category, subcategory, family) => list.filter((i) => !(i.kind === 'device' && i.stock <= 0) && (i.category || '').trim() === category && (i.subcategory || '').trim() === subcategory && itemModels(i).some((m) => modelFamily(m).key === family.key));
 // The families of one subcategory, newest first. Membership still
-// comes from the model field (posModels), but the variants are
-// read off the product names (itemFamilyVariant): in Case/Temper
-// every item of a generation shares the same model value, so the
-// model field alone could never open a variant level there. A
+// comes from the model field (posModels), but the variants come
+// from itemFamilyVariants: the model field when it names complete
+// variants of the family, the product names otherwise — in
+// Case/Temper most items share a generation-only model value, so
+// the field alone could never open a variant level there. A
 // family with a single variant is labelled by that variant
 // itself: its tile goes straight to the products, no empty
 // variant level in between.
@@ -2700,8 +2715,7 @@ const posFamilies = (list, category, subcategory) => {
     for (const m of itemModels(i)) {
       const fam = byKey.get(modelFamily(m).key);
       if (!fam) continue;
-      const v = itemFamilyVariant(i, fam);
-      if (!fam.variants.includes(v)) fam.variants.push(v);
+      for (const v of itemFamilyVariants(i, fam)) if (!fam.variants.includes(v)) fam.variants.push(v);
     }
   }
   const families = [...byKey.values()];

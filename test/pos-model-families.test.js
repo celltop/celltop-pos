@@ -29,6 +29,13 @@
 // glues the letter "e" to its generation ("16e", "17e") is that
 // family's e variant — its tile reads "16e" and sits right after
 // the base variant, before Mini/Pro.
+//
+// The field layer (owner, 2026-12-31): when an item's model field
+// names complete variants of one family ("17, 17 Pro"), the item
+// belongs under EVERY one of them (itemFamilyVariants) — the
+// grouped glass of item 2 was invisible under the plain 17 because
+// the name reading alone parked it under "17 Pro". A field naming
+// only the bare generation keeps the one-variant name reading.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -65,7 +72,7 @@ function extractBlock(src, name) {
   return src.slice(start, end + 1);
 }
 
-const { posModels, posFamilies, posFamilyItems, itemFamilyVariant, filterPosItems, FAMILY_CATS, familyNav } = new Function(`
+const { posModels, posFamilies, posFamilyItems, itemFamilyVariant, itemFamilyVariants, filterPosItems, FAMILY_CATS, familyNav } = new Function(`
   ${extractStatement(posJs, 'itemModels')}
   ${extractStatement(posJs, 'genValue')}
   ${extractStatement(posJs, 'modelCompare')}
@@ -77,6 +84,7 @@ const { posModels, posFamilies, posFamilyItems, itemFamilyVariant, filterPosItem
   ${extractBlock(posJs, 'suffixAfter')}
   ${extractStatement(posJs, 'suffixAttached')}
   ${extractBlock(posJs, 'itemFamilyVariant')}
+  ${extractBlock(posJs, 'itemFamilyVariants')}
   ${extractStatement(posJs, 'VARIANT_ORDER')}
   ${extractBlock(posJs, 'variantRank')}
   ${extractStatement(posJs, 'posFamilyItems')}
@@ -84,7 +92,7 @@ const { posModels, posFamilies, posFamilyItems, itemFamilyVariant, filterPosItem
   ${extractStatement(posJs, 'FAMILY_CATS')}
   ${extractStatement(posJs, 'familyNav')}
   ${extractBlock(posJs, 'filterPosItems')}
-  return { posModels, posFamilies, posFamilyItems, itemFamilyVariant, filterPosItems, FAMILY_CATS, familyNav };
+  return { posModels, posFamilies, posFamilyItems, itemFamilyVariant, itemFamilyVariants, filterPosItems, FAMILY_CATS, familyNav };
 `)();
 
 const item = (category, subcategory, model, extra = {}) => ({ name: `${category} ${model}`, category, subcategory, kind: 'product', stock: 3, model, ...extra });
@@ -226,6 +234,13 @@ const underVariant = (items, sub, famKey, variant) => {
   const fam = posFamilies(items, 'Case/Temper', sub).find((f) => f.key === famKey);
   return posFamilyItems(items, 'Case/Temper', sub, fam).filter((i) => itemFamilyVariant(i, fam) === variant).map((i) => i.name);
 };
+// The till's real membership since 2026-12-31: an item shows under
+// a variant when itemFamilyVariants lists it (the model field can
+// put one grouped item under several variants of a family).
+const underVariants = (items, sub, famKey, variant) => {
+  const fam = posFamilies(items, 'Case/Temper', sub).find((f) => f.key === famKey);
+  return posFamilyItems(items, 'Case/Temper', sub, fam).filter((i) => itemFamilyVariants(i, fam).includes(variant)).map((i) => i.name);
+};
 
 test('variants from real names: family 13 opens 13 / 13 Pro / 13 Pro Max', () => {
   // The owner's exact ask: Case/Temper → Apple → 13 must show the
@@ -311,19 +326,41 @@ test('variants: the model field wins when it names one complete variant (the TGP
   assert.ok(!underVariant(items, 'Apple', '17', '17').includes(glass.name), 'the glass must not sit under the plain 17 any more');
 });
 
-test('variants: a grouped item with several model values in one family keeps the name reading', () => {
+test('variants: a grouped item is filed under every variant its model field names in the family', () => {
   // The shop's item 2: one glass for 18 Pro / 17 Pro / 17 / 16 Pro.
   // Its model field names two values inside family 17 ('17' and
-  // '17 Pro') and two inside family 16 — ambiguous there, so those
-  // families keep reading their own segment of the name, exactly as
-  // before. Family 18 names only the bare generation in the field,
-  // so it reads the name too.
+  // '17 Pro') and two inside family 16 ('16' and '16 Pro'): the
+  // field is the truth, so the glass belongs under BOTH tiles of
+  // each family (owner, 2026-12-31 — the name reading alone parked
+  // it under '17 Pro' and it was invisible under the plain 17).
+  // Family 18 names only the bare generation in the field, so it
+  // keeps the name reading: '18 Pro', from its own segment.
   const grouped = { id: 9002, name: 'iPhone 18 Pro / 17 Pro / 17 / 16 Pro Tempered Glass', model: '18,17,16,16 Pro,17 Pro', subcategory: 'Apple', category: 'Case/Temper', kind: 'product', stock: 16 };
   const items = [...REAL_CT, grouped];
   const fam = (k) => posFamilies(items, 'Case/Temper', 'Apple').find((f) => f.key === k);
+  assert.deepEqual(itemFamilyVariants(grouped, fam('17')), ['17', '17 Pro']);
+  assert.deepEqual(itemFamilyVariants(grouped, fam('16')), ['16', '16 Pro']);
+  assert.deepEqual(itemFamilyVariants(grouped, fam('18')), ['18 Pro']);
+  // The single-variant helper is unchanged: it still reads the name.
   assert.equal(itemFamilyVariant(grouped, fam('17')), '17 Pro');
-  assert.equal(itemFamilyVariant(grouped, fam('16')), '16 Pro');
-  assert.equal(itemFamilyVariant(grouped, fam('18')), '18 Pro');
+  // And the till's own membership: the glass shows under both 17 tiles.
+  assert.ok(underVariants(items, 'Apple', '17', '17').includes(grouped.name));
+  assert.ok(underVariants(items, 'Apple', '17', '17 Pro').includes(grouped.name));
+});
+
+test('variants: the plain 17 tile shows the grouped glass, not only the case (owner screenshot, 2026-12-31)', () => {
+  // The owner's screenshot: Case/Temper → Apple → 17 → 17 showed
+  // only "Case iphone 17" — the grouped tempered glass (live item 2,
+  // model field as pulled that night) was missing even though its
+  // field names the plain 17.
+  const items = [
+    { id: 1, name: 'Case iphone 17', model: '17', subcategory: 'Apple', category: 'Case/Temper', kind: 'product', stock: 21 },
+    { id: 2, name: 'iPhone 18 Pro / 17 Pro / 17 / 16 Pro Tempered Glass', model: '17,16,16 Pro,17 Pro', subcategory: 'Apple', category: 'Case/Temper', kind: 'product', stock: 10 },
+  ];
+  assert.deepEqual(underVariants(items, 'Apple', '17', '17'), ['Case iphone 17', 'iPhone 18 Pro / 17 Pro / 17 / 16 Pro Tempered Glass']);
+  assert.deepEqual(underVariants(items, 'Apple', '17', '17 Pro'), ['iPhone 18 Pro / 17 Pro / 17 / 16 Pro Tempered Glass']);
+  assert.deepEqual(underVariants(items, 'Apple', '16', '16'), ['iPhone 18 Pro / 17 Pro / 17 / 16 Pro Tempered Glass']);
+  assert.deepEqual(underVariants(items, 'Apple', '16', '16 Pro'), ['iPhone 18 Pro / 17 Pro / 17 / 16 Pro Tempered Glass']);
 });
 
 test('variants from real names: single-variant families stay direct', () => {
